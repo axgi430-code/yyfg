@@ -179,6 +179,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var lastHandledX2faOtpKey = ""
     private val routingMutex = Mutex()
     private val geoSyncJobs = ConcurrentHashMap<String, Job>()
+    private val routingJobsByBrowser = ConcurrentHashMap<String, Job>()
     private val recentPickedPresetIds = ArrayDeque<String>()
     private val secureRandom = java.security.SecureRandom()
 
@@ -705,10 +706,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _browserSessions.update { it + newSession }
         _activeBrowserId.value = newBrowserId
         webViewStore.pauseInactiveBrowsers(newBrowserId)
+        webViewStore.setLocalMitmAllowedForBrowser(newBrowserId, true)
         syncSanitizerHeaderProfileImmediately(newSession)
         TelegramAutomationBus.setAutoEnabled(getApplication(), false)
 
-        viewModelScope.launch(Dispatchers.IO) {
+        routingJobsByBrowser[newBrowserId]?.cancel()
+        routingJobsByBrowser[newBrowserId] = viewModelScope.launch(Dispatchers.IO) {
             val caTrusted = utlsEngineManager.isCaTrustedBySystem()
             refreshBackgroundBrowserStatusIndicators(newSession, caTrusted)
             repository.insertBrowser(
@@ -742,8 +745,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     title = "Home"
                 )
             )
-            repository.seedDefaultPinnedLinksIfEmpty(newBrowserId)
             reconcileNetworkProxyRouting(silent = true)
+            repository.seedDefaultPinnedLinksIfEmpty(newBrowserId)
             syncDirectTimezoneAsync(newBrowserId)
         }
 
@@ -769,13 +772,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         _activeBrowserId.value = browserId
         webViewStore.pauseInactiveBrowsers(browserId)
+        webViewStore.setLocalMitmAllowedForBrowser(
+            browserId,
+            target.shieldEnabled || target.utlsEnabled || target.proxyEnabled
+        )
         syncSanitizerHeaderProfileImmediately(target)
         TelegramAutomationBus.setAutoEnabled(getApplication(), target.autoEnabled)
 
-        viewModelScope.launch(Dispatchers.IO) {
+        routingJobsByBrowser[browserId]?.cancel()
+        routingJobsByBrowser[browserId] = viewModelScope.launch(Dispatchers.IO) {
             repository.setActiveBrowser(browserId)
-            repository.seedDefaultPinnedLinksIfEmpty(browserId)
             reconcileNetworkProxyRouting(silent = true)
+            repository.seedDefaultPinnedLinksIfEmpty(browserId)
             val tState = _tunnelStatesByBrowser.value[browserId]
             if (needsSwitchGeoWait && tState !is TunnelState.Connected) {
                 awaitOrRunGeoSyncForBrowser(target)
@@ -829,6 +837,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         geoSyncJobs.remove(browserId)?.cancel()
+        routingJobsByBrowser.remove(browserId)?.cancel()
         tunnelManagers.remove(browserId)?.stopTunnel()
         _tunnelStatesByBrowser.update { it - browserId }
         _proxyStatesByBrowser.update { it - browserId }
@@ -854,15 +863,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val normalized = if (initialUrl.isBlank()) "" else UrlUtils.normalizeInputToUrl(initialUrl)
         val tabId = UUID.randomUUID().toString()
         val tabTitle = if (normalized.isBlank()) "Home" else UrlUtils.extractHost(normalized).ifBlank { normalized }
+        val activeRouting = routingJobsByBrowser[browser.id]
+        val needsRoutingWait = normalized.isNotBlank() && activeRouting?.isActive == true
         val needsGeoWait = normalized.isNotBlank() &&
             (webViewStore.getTimezoneForBrowser(browser.id).isBlank() || geoSyncJobs[browser.id]?.isActive == true)
+        val needsWait = needsRoutingWait || needsGeoWait
         val newTab = TabSession(
             id = tabId,
             url = normalized,
             title = tabTitle,
-            isLoading = needsGeoWait,
-            progress = if (needsGeoWait) 10 else 0,
-            loadRequestId = if (normalized.isNotBlank() && !needsGeoWait) System.nanoTime() else 0L
+            isLoading = needsWait,
+            progress = if (needsWait) 10 else 0,
+            loadRequestId = if (normalized.isNotBlank() && !needsWait) System.nanoTime() else 0L
         )
         val newTabs = browser.tabs + newTab
         val newIndex = newTabs.lastIndex
@@ -882,8 +894,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
             repository.updateActiveTabIndex(browser.id, newIndex)
-            if (needsGeoWait) {
-                awaitOrRunGeoSyncForBrowser(browser)
+            if (needsWait) {
+                if (needsRoutingWait) {
+                    withTimeoutOrNull(4500L) { activeRouting?.join() }
+                }
+                if (needsGeoWait) {
+                    awaitOrRunGeoSyncForBrowser(browser)
+                }
                 updateTabInState(browser.id, tabId) {
                     if (it.url == normalized && it.loadRequestId == 0L) {
                         it.copy(loadRequestId = System.nanoTime())
@@ -900,15 +917,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (normalized.isBlank()) return
         val browser = _browserSessions.value.firstOrNull { it.id == browserId } ?: return
         val tabId = UUID.randomUUID().toString()
+        val activeRouting = routingJobsByBrowser[browser.id]
+        val needsRoutingWait = activeRouting?.isActive == true
         val needsGeoWait = webViewStore.getTimezoneForBrowser(browser.id).isBlank() ||
             geoSyncJobs[browser.id]?.isActive == true
+        val needsWait = needsRoutingWait || needsGeoWait
         val newTab = TabSession(
             id = tabId,
             url = normalized,
             title = UrlUtils.extractHost(normalized).ifBlank { normalized },
-            isLoading = needsGeoWait,
-            progress = if (needsGeoWait) 10 else 0,
-            loadRequestId = if (needsGeoWait) 0L else System.nanoTime()
+            isLoading = needsWait,
+            progress = if (needsWait) 10 else 0,
+            loadRequestId = if (needsWait) 0L else System.nanoTime()
         )
         val newTabs = browser.tabs + newTab
         val newIndex = newTabs.lastIndex
@@ -926,8 +946,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
             repository.updateActiveTabIndex(browserId, newIndex)
-            if (needsGeoWait) {
-                awaitOrRunGeoSyncForBrowser(browser)
+            if (needsWait) {
+                if (needsRoutingWait) {
+                    withTimeoutOrNull(4500L) { activeRouting?.join() }
+                }
+                if (needsGeoWait) {
+                    awaitOrRunGeoSyncForBrowser(browser)
+                }
                 updateTabInState(browserId, tabId) {
                     if (it.url == normalized && it.loadRequestId == 0L) {
                         it.copy(loadRequestId = System.nanoTime())
@@ -1003,23 +1028,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (normalized.isBlank()) return
 
         val title = UrlUtils.extractHost(normalized).ifBlank { normalized }
+        val activeRouting = routingJobsByBrowser[browser.id]
+        val needsRoutingWait = activeRouting?.isActive == true
         val needsGeoWait = webViewStore.getTimezoneForBrowser(browser.id).isBlank() ||
             geoSyncJobs[browser.id]?.isActive == true
+        val needsWait = needsRoutingWait || needsGeoWait
         updateTabInState(browser.id, tab.id) {
             it.copy(
                 url = normalized,
                 title = title,
                 isLoading = true,
                 progress = 10,
-                loadRequestId = if (needsGeoWait) it.loadRequestId else System.nanoTime()
+                loadRequestId = if (needsWait) 0L else System.nanoTime()
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
             repository.updateTabUrlAndTitle(tab.id, normalized, title)
-            if (needsGeoWait) {
-                awaitOrRunGeoSyncForBrowser(browser)
+            if (needsWait) {
+                if (needsRoutingWait) {
+                    withTimeoutOrNull(4500L) { activeRouting?.join() }
+                }
+                if (needsGeoWait) {
+                    awaitOrRunGeoSyncForBrowser(browser)
+                }
                 updateTabInState(browser.id, tab.id) {
-                    it.copy(loadRequestId = System.nanoTime())
+                    if (it.url == normalized) it.copy(loadRequestId = System.nanoTime()) else it
                 }
             }
         }
@@ -1067,8 +1100,34 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun reload() {
         val browser = currentBrowser() ?: return
         val tab = browser.activeTab ?: return
-        if (tab.url.isNotBlank()) {
-            webViewStore.reload(browser.id, tab.id)
+        if (tab.url.isBlank()) return
+        updateTabInState(browser.id, tab.id) {
+            it.copy(
+                isLoading = true,
+                progress = 10,
+                loadRequestId = if (it.loadRequestId <= 0L) 0L else it.loadRequestId
+            )
+        }
+        val activeRouting = routingJobsByBrowser[browser.id]
+        if (activeRouting != null && activeRouting.isActive) {
+            viewModelScope.launch {
+                withTimeoutOrNull(4500L) { activeRouting.join() }
+                if (tab.loadRequestId <= 0L) {
+                    updateTabInState(browser.id, tab.id) {
+                        if (it.url == tab.url && it.loadRequestId <= 0L) it.copy(loadRequestId = System.nanoTime()) else it
+                    }
+                } else {
+                    webViewStore.reload(browser.id, tab.id, tab.url)
+                }
+            }
+        } else {
+            if (tab.loadRequestId <= 0L) {
+                updateTabInState(browser.id, tab.id) {
+                    if (it.url == tab.url && it.loadRequestId <= 0L) it.copy(loadRequestId = System.nanoTime()) else it
+                }
+            } else {
+                webViewStore.reload(browser.id, tab.id, tab.url)
+            }
         }
     }
 
@@ -1442,12 +1501,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private fun openNewMobileBrowserForX(url: String) {
         if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+        val modernMobileFamilies = setOf(
+            com.example.data.model.PhoneOsFamily.ANDROID_15,
+            com.example.data.model.PhoneOsFamily.ANDROID_14,
+            com.example.data.model.PhoneOsFamily.ANDROID_13,
+            com.example.data.model.PhoneOsFamily.ANDROID_12,
+            com.example.data.model.PhoneOsFamily.ANDROID_11,
+            com.example.data.model.PhoneOsFamily.ANDROID_10
+        )
         val mobilePhones = PhoneCatalog.profiles.filter {
-            !it.osFamily.isDesktop &&
-                it.osFamily != com.example.data.model.PhoneOsFamily.ANDROID_4_4 &&
-                it.osFamily != com.example.data.model.PhoneOsFamily.IOS_LEGACY
+            !it.osFamily.isDesktop && it.osFamily in modernMobileFamilies
         }.ifEmpty {
-            PhoneCatalog.profiles.filter { !it.osFamily.isDesktop }
+            PhoneCatalog.profiles.filter {
+                !it.osFamily.isDesktop &&
+                    it.osFamily != com.example.data.model.PhoneOsFamily.ANDROID_4_4 &&
+                    it.osFamily != com.example.data.model.PhoneOsFamily.IOS_LEGACY
+            }
         }
         val chosenPhone = mobilePhones.random()
         val compatiblePresets = BrowserCatalog.supportedPresetsForPhone(chosenPhone)
@@ -2857,6 +2926,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         geoSyncJobs.values.forEach { it.cancel() }
         geoSyncJobs.clear()
+        routingJobsByBrowser.values.forEach { it.cancel() }
+        routingJobsByBrowser.clear()
         localHeaderSanitizerProxy.stop()
         utlsEngineManager.stopSyncOnDestroy()
         tunnelManagers.values.forEach { it.stopTunnel() }

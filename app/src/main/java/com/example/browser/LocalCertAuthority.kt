@@ -77,6 +77,9 @@ class LocalCertAuthority(
     fun isCertificateSignedByCa(leafCert: X509Certificate?): Boolean {
         if (leafCert == null) return false
         return runCatching {
+            if (java.security.MessageDigest.isEqual(leafCert.encoded, caCert.encoded)) {
+                return@runCatching true
+            }
             leafCert.verify(caCert.publicKey)
             true
         }.getOrDefault(false)

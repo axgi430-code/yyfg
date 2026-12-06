@@ -120,7 +120,7 @@ fun WebViewHost(
                 container.removeAllViews()
                 container.addView(webView)
             }
-            if (url.isNotBlank() && (holder.lastLoadedRequestId != loadRequestId || holder.lastLoadedUrl.isBlank())) {
+            if (url.isNotBlank() && loadRequestId > 0L && (holder.lastLoadedRequestId != loadRequestId || holder.lastLoadedUrl.isBlank())) {
                 holder.lastLoadedRequestId = loadRequestId
                 holder.lastLoadedUrl = url
                 store.loadUrlWithIdentity(holder, url)

@@ -1237,17 +1237,20 @@ class WebViewStore(private val appContext: Context) {
                 handler: SslErrorHandler?,
                 error: SslError?
             ) {
-                val mitmExpected = localMitmAllowedByBrowser[browserId] == true
+                val holder = holders[key(browserId, tabId)]
+                val mitmExpected = localMitmAllowedByBrowser[browserId] == true || holder?.lastShieldEnabled == true
                 if (mitmExpected &&
                     error != null &&
                     error.primaryError == SslError.SSL_UNTRUSTED &&
                     callbacks.onVerifyLocalCaCert(error)
                 ) {
+                    localMitmAllowedByBrowser[browserId] = true
                     handler?.proceed()
                     return
                 }
                 handler?.cancel()
                 val primary = error?.primaryError ?: -1
+                callbacks.onProgress(tabId, 100)
                 callbacks.onProxyOrNetworkError("TLS certificate error ($primary)")
             }
         }
@@ -1655,8 +1658,23 @@ class WebViewStore(private val appContext: Context) {
         return false
     }
 
-    fun reload(browserId: String, tabId: String) {
-        holders[key(browserId, tabId)]?.webView?.reload()
+    fun reload(browserId: String, tabId: String, fallbackUrl: String = "") {
+        val holder = holders[key(browserId, tabId)] ?: return
+        val webView = holder.webView
+        val current = webView.url.orEmpty()
+        if (current.isBlank() ||
+            current.equals("about:blank", ignoreCase = true) ||
+            current.startsWith("chrome-error:", ignoreCase = true) ||
+            current.startsWith("data:text/html", ignoreCase = true)
+        ) {
+            val target = fallbackUrl.ifBlank { holder.lastLoadedUrl }
+            if (target.isNotBlank()) {
+                holder.lastLoadedUrl = target
+                loadUrlWithIdentity(holder, target)
+                return
+            }
+        }
+        webView.reload()
     }
 
     fun stopLoading(browserId: String, tabId: String) {
