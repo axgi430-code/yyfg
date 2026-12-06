@@ -20,6 +20,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PopUp"
+rootProject.name = "Multi Browser"
 
 include(":app")

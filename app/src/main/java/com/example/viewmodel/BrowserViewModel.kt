@@ -1896,7 +1896,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             if (cookies.isBlank()) {
                 _events.tryEmit(BrowserActionEvent.Message("No cookies found for this site"))
             } else {
-                copyToClipboard("PopUp Cookies", cookies)
+                copyToClipboard("Multi Browser Cookies", cookies)
                 _events.tryEmit(BrowserActionEvent.Message("All cookies copied to clipboard"))
             }
         }
@@ -2653,7 +2653,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _cloneInstallState.value = CloneInstallState.Error(
                 packageId = pending.packageId,
                 appLabel = pending.appLabel,
-                message = "Allow 'Install unknown apps' for PopUp to install cloned copies."
+                message = "Allow 'Install unknown apps' for Multi Browser to install cloned copies."
             )
             pendingCloneIdentity = null
         }
@@ -2670,7 +2670,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         when (status) {
             PackageInstaller.STATUS_SUCCESS -> {
                 ApkCloneManager.incrementCloneCounter(app)
-                val displayLabel = appLabel.ifBlank { "PopUp Clone" }
+                val displayLabel = appLabel.ifBlank { "Multi Browser Clone" }
                 val displayPkg = packageId.ifBlank { "new package ID" }
                 _cloneInstallState.value = CloneInstallState.Installed(displayPkg, displayLabel)
                 _events.tryEmit(BrowserActionEvent.Message("Installed $displayLabel ($displayPkg)"))

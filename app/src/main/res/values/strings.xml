@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">PopUp</string>
-    <string name="brand_title">POPUP</string>
+    <string name="app_name">Multi Browser</string>
+    <string name="brand_title">MULTI BROWSER</string>
     <string name="hold_tile_hint">Hold any tile to edit</string>
     <string name="address_placeholder">Enter a domain or link</string>
     <string name="new_browser">New browser</string>

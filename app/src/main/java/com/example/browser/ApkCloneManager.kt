@@ -51,9 +51,9 @@ object ApkCloneManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val nextNum = prefs.getInt(KEY_CLONE_COUNTER, 1) + 1
         val suffix = buildRandomSuffix(6)
-        val basePrefix = context.packageName.substringBeforeLast('.', "com.aistudio.popup")
+        val basePrefix = context.packageName.substringBeforeLast('.', "com.aistudio.multibrowser")
         val pkgId = "$basePrefix.c$suffix"
-        val label = "PopUp $nextNum"
+        val label = "Multi Browser $nextNum"
         return CloneIdentity(packageId = pkgId, appLabel = label)
     }
 

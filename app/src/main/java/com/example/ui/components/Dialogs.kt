@@ -536,7 +536,7 @@ fun UtlsEngineDialog(
             "Native uTLS library (arm64-v8a) is unavailable on this CPU/emulator. Clean HTTP header stripping still runs for this browser."
         com.example.browser.UtlsEngineState.NeedsCaInstall,
         is com.example.browser.UtlsEngineState.Off ->
-            "TLS Profile: $profileLabel\nLocal CA status: ${if (caTrusted) "Trusted in System" else "Verified automatically inside PopUp"}.\n\nTap Turn ON to match this browser's TLS JA4 & HTTP/2 fingerprint."
+            "TLS Profile: $profileLabel\nLocal CA status: ${if (caTrusted) "Trusted in System" else "Verified automatically inside Multi Browser"}.\n\nTap Turn ON to match this browser's TLS JA4 & HTTP/2 fingerprint."
         is com.example.browser.UtlsEngineState.Active ->
             "Active ✓${if (utlsState.localPort > 0) " (port ${utlsState.localPort})" else ""}\nTLS Profile: ${com.example.browser.UtlsEngineManager.profileDisplayLabel(utlsState.profileKey)}\nUpstream: ${utlsState.upstreamLabel}"
         is com.example.browser.UtlsEngineState.Error ->
@@ -648,7 +648,7 @@ fun CloneAppIdentityDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Installs a completely separate copy of PopUp with its own package ID, launcher name, and isolated data.",
+                    text = "Installs a completely separate copy of Multi Browser with its own package ID, launcher name, and isolated data.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -724,7 +724,7 @@ fun CloneAppStatusDialog(
                 title = { Text("Allow App Installs") },
                 text = {
                     Text(
-                        "To install \"${state.appLabel}\" (${state.packageId}), allow \"Install unknown apps\" for PopUp in Android settings."
+                        "To install \"${state.appLabel}\" (${state.packageId}), allow \"Install unknown apps\" for Multi Browser in Android settings."
                     )
                 },
                 confirmButton = {

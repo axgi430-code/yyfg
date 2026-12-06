@@ -33,9 +33,9 @@ class ApkClonerTest {
 
     @Test
     fun `axml patcher rewrites package id, authorities, and application plus MainActivity labels in UTF-8 and UTF-16LE`() {
-        val oldPkg = "com.aistudio.popup.q4w8zn"
-        val newPkg = "com.aistudio.popup.c99test"
-        val newLabel = "PopUp Clone 2"
+        val oldPkg = "com.aistudio.multibrowser.m7x4kp"
+        val newPkg = "com.aistudio.multibrowser.c99test"
+        val newLabel = "Multi Browser 2"
 
         for (utf8 in listOf(true, false)) {
             val rawAxml = buildSyntheticManifestAxml(oldPkg = oldPkg, utf8 = utf8)
@@ -90,9 +90,9 @@ class ApkClonerTest {
 
     @Test
     fun `apk v2 signer strips old signatures, aligns stored entries, builds valid X509 cert, and embeds v2 block`() {
-        val oldPkg = "com.aistudio.popup.q4w8zn"
-        val newPkg = "com.aistudio.popup.c123ab"
-        val newLabel = "PopUp 2"
+        val oldPkg = "com.aistudio.multibrowser.m7x4kp"
+        val newPkg = "com.aistudio.multibrowser.c123ab"
+        val newLabel = "Multi Browser 2"
 
         val sourceApk = tempFolder.newFile("base.apk")
         val signedApk = tempFolder.newFile("clone-signed.apk")
@@ -168,19 +168,92 @@ class ApkClonerTest {
 
         // Verify 4-byte alignment for resources.arsc, 4096-byte alignment for .so, and APK Sig Block 42
         verifyAlignmentAndV2Block(signedApk)
+        verifyWithSdkApksignerIfAvailable(signedApk)
+    }
+
+    private fun verifyWithSdkApksignerIfAvailable(apk: File) {
+        val sdkRoot = System.getenv("ANDROID_SDK_ROOT")
+            ?: System.getenv("ANDROID_HOME")
+            ?: "/opt/android/sdk"
+        val buildToolsDir = File(sdkRoot, "build-tools")
+        val apksigner = buildToolsDir.listFiles()
+            ?.sortedByDescending { it.name }
+            ?.map { File(it, "apksigner") }
+            ?.firstOrNull { it.isFile && it.canExecute() }
+            ?: return
+
+        val proc = ProcessBuilder(
+            apksigner.absolutePath,
+            "verify",
+            "--min-sdk-version", "24",
+            "--max-sdk-version", "36",
+            "--verbose",
+            apk.absolutePath
+        ).redirectErrorStream(true).start()
+        val output = proc.inputStream.bufferedReader().readText()
+        val exit = proc.waitFor()
+        assertEquals("apksigner verify failed:\n$output", 0, exit)
+        assertTrue("Expected v2 signature verified in apksigner output:\n$output", output.contains("Verified using v2 scheme (APK Signature Scheme v2): true"))
+    }
+
+    @Test
+    fun `real debug apk clones cleanly with valid v2 signature and patched manifest when built`() {
+        val candidatePaths = listOf(
+            File("build/outputs/apk/debug/app-debug.apk"),
+            File("app/build/outputs/apk/debug/app-debug.apk")
+        )
+        val realDebugApk = candidatePaths.firstOrNull { it.isFile && it.length() > 0L } ?: return
+
+        val clonedApk = tempFolder.newFile("real-clone.apk")
+        ApkV2Signer.repackageAndSign(
+            sourceApk = realDebugApk,
+            outputSignedApk = clonedApk,
+            oldPackageName = "com.aistudio.multibrowser.m7x4kp",
+            newPackageName = "com.aistudio.multibrowser.c88real",
+            newAppLabel = "Multi Browser 2"
+        )
+
+        verifyWithSdkApksignerIfAvailable(clonedApk)
+
+        val sdkRoot = System.getenv("ANDROID_SDK_ROOT")
+            ?: System.getenv("ANDROID_HOME")
+            ?: "/opt/android/sdk"
+        val aapt2 = File(sdkRoot, "build-tools").listFiles()
+            ?.sortedByDescending { it.name }
+            ?.map { File(it, "aapt2") }
+            ?.firstOrNull { it.isFile && it.canExecute() }
+        if (aapt2 != null) {
+            val proc = ProcessBuilder(aapt2.absolutePath, "dump", "badging", clonedApk.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val badging = proc.inputStream.bufferedReader().readText()
+            assertEquals("aapt2 dump badging failed:\n$badging", 0, proc.waitFor())
+            assertTrue(
+                "Expected patched package ID in badging:\n$badging",
+                badging.contains("package: name='com.aistudio.multibrowser.c88real'")
+            )
+            assertTrue(
+                "Expected patched app label in badging:\n$badging",
+                badging.contains("application-label:'Multi Browser 2'")
+            )
+            assertTrue(
+                "Expected preserved MainActivity in badging:\n$badging",
+                badging.contains("launchable-activity: name='com.example.MainActivity'")
+            )
+        }
     }
 
     @Test
     fun `clone manager identity validation enforces format, uniqueness, and label length`() {
-        val currentPkg = "com.aistudio.popup.q4w8zn"
-        assertNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.popup.c123ab", "PopUp 2"))
+        val currentPkg = "com.aistudio.multibrowser.m7x4kp"
+        assertNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.multibrowser.c123ab", "Multi Browser 2"))
 
-        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, currentPkg, "PopUp 2"))
-        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "Invalid.Pkg", "PopUp 2"))
-        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "singleword", "PopUp 2"))
-        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.popup.c2", ""))
-        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.popup.c2", "A".repeat(31)))
-        assertNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.popup.clone_2", "PopUp Work"))
+        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, currentPkg, "Multi Browser 2"))
+        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "Invalid.Pkg", "Multi Browser 2"))
+        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "singleword", "Multi Browser 2"))
+        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.multibrowser.c2", ""))
+        assertNotNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.multibrowser.c2", "A".repeat(31)))
+        assertNull(ApkCloneManager.validateIdentity(currentPkg, "com.aistudio.multibrowser.clone_2", "Multi Work"))
     }
 
     @Test

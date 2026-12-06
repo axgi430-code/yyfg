@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,11 +40,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.browser.PhoneCatalog
 import com.example.ui.theme.BlastEmerald
 import com.example.ui.theme.BlastEmeraldBright
@@ -74,25 +79,17 @@ fun AboutDrawerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.multi_browser_logo_1796558883703),
+                    contentDescription = "Multi Browser logo",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(36.dp)
-                        .background(
-                            brush = Brush.linearGradient(listOf(BlastEmerald, BlastEmeraldBright)),
-                            shape = RoundedCornerShape(10.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("POPUP", style = MaterialTheme.typography.headlineSmall)
+                    Text("MULTI BROWSER", style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Version 1.0.0",
                         style = MaterialTheme.typography.bodySmall,
@@ -233,7 +230,7 @@ fun AboutDrawerSheet(
                     DrawerFeatureRow(
                         icon = Icons.Rounded.ControlPointDuplicate,
                         title = "Clone App (New Package ID)",
-                        description = "Install a separate copy of PopUp with a unique package ID and app name."
+                        description = "Install a separate copy of Multi Browser with a unique package ID and app name."
                     )
                 }
             }
@@ -255,7 +252,7 @@ fun AboutDrawerSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "PopUp Engine",
+                        text = "Multi Browser Engine",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }

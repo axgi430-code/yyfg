@@ -243,7 +243,7 @@ object ApkV2Signer {
             entriesFile = layout.tempZipFile,
             entriesLen = layout.cdOffset,
             cdBytes = layout.cdBytes,
-            patchedEocdBytes = patchedEocd
+            eocdForDigestBytes = layout.eocdBytes
         )
 
         val realSignedData = buildSignedData(contentDigest, certDer)
@@ -280,7 +280,7 @@ object ApkV2Signer {
         entriesFile: File,
         entriesLen: Long,
         cdBytes: ByteArray,
-        patchedEocdBytes: ByteArray
+        eocdForDigestBytes: ByteArray
     ): ByteArray {
         val chunkDigests = ByteArrayOutputStream()
         var chunkCount = 0
@@ -320,11 +320,11 @@ object ApkV2Signer {
             cdPos += len
         }
 
-        // Section 4: Patched EOCD
+        // Section 4: EOCD with cdOffset pointing to apkSigningBlockOffset (layout.cdOffset)
         var eocdPos = 0
-        while (eocdPos < patchedEocdBytes.size) {
-            val len = minOf(CHUNK_SIZE_BYTES, patchedEocdBytes.size - eocdPos)
-            feedChunk(patchedEocdBytes, eocdPos, len)
+        while (eocdPos < eocdForDigestBytes.size) {
+            val len = minOf(CHUNK_SIZE_BYTES, eocdForDigestBytes.size - eocdPos)
+            feedChunk(eocdForDigestBytes, eocdPos, len)
             eocdPos += len
         }
 
@@ -414,7 +414,7 @@ object ApkV2Signer {
      * compatible with Android PackageManager and CertificateFactory.
      */
     internal fun buildSelfSignedX509Cert(keyPair: KeyPair, commonName: String): ByteArray {
-        val cleanCn = commonName.replace(Regex("[^A-Za-z0-9 ._\\-]"), "").ifBlank { "PopUp Clone" }.take(48)
+        val cleanCn = commonName.replace(Regex("[^A-Za-z0-9 ._\\-]"), "").ifBlank { "Multi Browser Clone" }.take(48)
 
         // OIDs:
         // sha256WithRSAEncryption: 1.2.840.113549.1.1.11

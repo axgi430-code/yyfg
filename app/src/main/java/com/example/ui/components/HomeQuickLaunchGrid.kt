@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,11 +51,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import com.example.R
 import com.example.browser.PhoneCatalog
 import com.example.browser.TunnelState
 import com.example.browser.UrlUtils
@@ -114,29 +117,21 @@ fun HomeQuickLaunchGrid(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.multi_browser_logo_1796558883703),
+                            contentDescription = "Multi Browser logo",
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(38.dp)
-                                .background(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(BlastEmerald, BlastEmeraldBright)
-                                    ),
-                                    shape = RoundedCornerShape(12.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "POPUP",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = MaterialTheme.colorScheme.onBackground
+                            text = "MULTI BROWSER",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))

@@ -134,7 +134,7 @@ class LocalCertAuthority(
         val kp = leafKeyPair
         val leafDer = buildX509V3Certificate(
             subjectPublicKeyDer = kp.public.encoded,
-            issuerDn = "CN=PopUp Local TLS CA,O=PopUp,C=US",
+            issuerDn = "CN=Multi Browser Local TLS CA,O=Multi Browser,C=US",
             subjectDn = "CN=$cleanHost",
             isCa = false,
             sanHost = cleanHost,
@@ -168,8 +168,8 @@ class LocalCertAuthority(
             val kp = generateEcP256KeyPair()
             val certDer = buildX509V3Certificate(
                 subjectPublicKeyDer = kp.public.encoded,
-                issuerDn = "CN=PopUp Local TLS CA,O=PopUp,C=US",
-                subjectDn = "CN=PopUp Local TLS CA,O=PopUp,C=US",
+                issuerDn = "CN=Multi Browser Local TLS CA,O=Multi Browser,C=US",
+                subjectDn = "CN=Multi Browser Local TLS CA,O=Multi Browser,C=US",
                 isCa = true,
                 sanHost = null,
                 signingKey = kp.private,

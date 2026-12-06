@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/popup_app_icon_1796318214540"
+        android:drawable="@drawable/multi_browser_logo_1796558883703"
         android:gravity="center" />
 </layer-list>

@@ -104,9 +104,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val ACTION_AUTOMATION_SIGNUP = "com.aistudio.popup.q4w8zn.ACTION_AUTOMATION_SIGNUP"
-        const val ACTION_AUTOMATION_OTP_READY = "com.aistudio.popup.q4w8zn.ACTION_AUTOMATION_OTP_READY"
-        const val ACTION_RETURN_FROM_TELEGRAM = "com.aistudio.popup.q4w8zn.ACTION_RETURN_FROM_TELEGRAM"
+        const val ACTION_AUTOMATION_SIGNUP = "com.aistudio.multibrowser.m7x4kp.ACTION_AUTOMATION_SIGNUP"
+        const val ACTION_AUTOMATION_OTP_READY = "com.aistudio.multibrowser.m7x4kp.ACTION_AUTOMATION_OTP_READY"
+        const val ACTION_RETURN_FROM_TELEGRAM = "com.aistudio.multibrowser.m7x4kp.ACTION_RETURN_FROM_TELEGRAM"
         const val EXTRA_AUTOMATION_URL = "extra_automation_url"
         const val EXTRA_CLONE_PACKAGE_ID = "extra_clone_package_id"
         const val EXTRA_CLONE_LABEL = "extra_clone_label"
