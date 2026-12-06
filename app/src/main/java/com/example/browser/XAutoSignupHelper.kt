@@ -144,6 +144,7 @@ object XAutoSignupHelper {
                     if (el.closest('[aria-disabled="true"]')) return true;
                     const st = window.getComputedStyle(el);
                     if (st.pointerEvents === 'none') return true;
+                    if (parseFloat(st.opacity) < 0.65) return true;
                     const bg = st.backgroundColor || '';
                     if (bg.includes('0.5)') && el.getAttribute('role') === 'button') return true;
                   } catch (_) {}
@@ -208,19 +209,30 @@ object XAutoSignupHelper {
                 }
 
                 function findClickableByRegex(regex, excludeRegex) {
-                  const candidates = [...document.querySelectorAll('button, a, div[role="button"], span[role="button"], [role="link"], label')];
-                  const matches = candidates.filter(el => {
+                  const primary = [...document.querySelectorAll('button, a, div[role="button"], span[role="button"], [role="link"], div[tabindex="0"], span[tabindex="0"], label')];
+                  let matches = primary.filter(el => {
                     if (!isVisible(el) || isDisabled(el)) return false;
                     const txt = getBtnText(el);
                     if (!txt || txt.length > 60) return false;
                     if (excludeRegex && excludeRegex.test(txt)) return false;
                     return regex.test(txt);
                   });
+                  if (matches.length === 0) {
+                    const fallback = [...document.querySelectorAll('span, div')];
+                    matches = fallback.filter(el => {
+                      if (!isVisible(el) || isDisabled(el)) return false;
+                      if (el.children && el.children.length > 2) return false;
+                      const txt = getBtnText(el);
+                      if (!txt || txt.length > 40) return false;
+                      if (excludeRegex && excludeRegex.test(txt)) return false;
+                      return regex.test(txt);
+                    });
+                  }
                   if (matches.length === 0) return null;
                   // Prefer actual <button> or role="button" with smallest text length
                   matches.sort((a, b) => {
-                    const aBtn = a.tagName === 'BUTTON' || a.getAttribute('role') === 'button' ? 0 : 1;
-                    const bBtn = b.tagName === 'BUTTON' || b.getAttribute('role') === 'button' ? 0 : 1;
+                    const aBtn = a.tagName === 'BUTTON' || a.getAttribute('role') === 'button' || a.tagName === 'A' ? 0 : 1;
+                    const bBtn = b.tagName === 'BUTTON' || b.getAttribute('role') === 'button' || b.tagName === 'A' ? 0 : 1;
                     if (aBtn !== bBtn) return aBtn - bBtn;
                     return getBtnText(a).length - getBtnText(b).length;
                   });
@@ -376,8 +388,14 @@ object XAutoSignupHelper {
                         }
                       }
 
-                      // 1b. QR code screen ("Link the app to your X account")
-                      if (lowText.includes('link the app') || lowText.includes('scan the qr')) {
+                      // 1b. QR code or Manual Key screen ("Link the app to your X account" / "Can't scan the QR code?" / "Enter this key")
+                      const isQrOrManualKeyScreen =
+                        lowText.includes('link the app') ||
+                        lowText.includes('scan the qr') ||
+                        lowText.includes('enter this key') ||
+                        lowText.includes('secret key') ||
+                        (!isLoginVerificationUrl && cantScanClickedAt > 0 && !st.x2faKey);
+                      if (isQrOrManualKeyScreen) {
                         if (st.x2faKey) {
                           const nextBtn = findClickableByRegex(/^next$|^continue$/i);
                           if (nextBtn && now - qrNextClickedAt > 1600) {
@@ -404,7 +422,7 @@ object XAutoSignupHelper {
                               return;
                             }
                           }
-                          const cantScanBtn = findClickableByRegex(/can'?t scan|enter key/i);
+                          const cantScanBtn = findClickableByRegex(/can['’]?t scan|enter key/i);
                           if (cantScanBtn && now - cantScanClickedAt > 2500) {
                             cantScanClickedAt = now;
                             dispatchFullTap(cantScanBtn);
@@ -459,7 +477,7 @@ object XAutoSignupHelper {
                           ctx.includes('code') || ctx.includes('otp') || inp.type === 'tel' || inp.type === 'number' || inp.type === 'text'
                         );
                         if (otpInput) {
-                          const errorMatch = bodyText.match(/(?:incorrect|wrong|invalid|expired|didn'?t match|doesn'?t match|try again|failed|error)[^\n]{0,80}/i);
+                          const errorMatch = bodyText.match(/(?:incorrect|wrong|invalid|expired|didn'?t match|doesn'?t match|try again|failed|error|code you entered|please check)[^\n]{0,80}/i);
                           const errSnippet = errorMatch ? errorMatch[0].trim() : '';
 
                           if (errSnippet && errSnippet !== twoFaLastErrorText && st.xLastFilled2faOtp && now - twoFaOtpReqAt > 3000) {
@@ -510,8 +528,15 @@ object XAutoSignupHelper {
                         const checkbox = [...document.querySelectorAll('input[type="checkbox"], [role="checkbox"], [role="switch"]')]
                           .find(el => {
                             if (!isVisible(el)) return false;
-                            const containerText = (el.closest('label, div, section')?.innerText || '').toLowerCase();
-                            return containerText.includes('authentication app') || containerText.includes('authenticator app');
+                            let cur = el.parentElement;
+                            for (let depth = 0; depth < 4 && cur; depth++) {
+                              const txt = (cur.innerText || cur.textContent || '').toLowerCase();
+                              const hasAuth = txt.includes('authentication app') || txt.includes('authenticator app');
+                              const hasOtherOption = txt.includes('text message') || txt.includes('security key');
+                              if (hasAuth && !hasOtherOption) return true;
+                              cur = cur.parentElement;
+                            }
+                            return false;
                           });
                         if (checkbox) {
                           const isChecked = checkbox.checked === true || checkbox.getAttribute('aria-checked') === 'true';
@@ -528,7 +553,7 @@ object XAutoSignupHelper {
                             return;
                           }
                         } else {
-                          const authRow = findClickableByRegex(/authentication\s*app|authenticator\s*app/i);
+                          const authRow = findClickableByRegex(/authentication\s*app|authenticator\s*app/i, /text\s*message|security\s*key/i);
                           if (authRow && now - authAppClickedAt > 2500) {
                             authAppClickedAt = now;
                             dispatchFullTap(authRow);
@@ -599,8 +624,11 @@ object XAutoSignupHelper {
                       if (pwdInput && st.xPassword && (pwdInput.value || '') !== st.xPassword) {
                         setReactValue(pwdInput, st.xPassword);
                       }
+                      const nameReady = !nameInput || (nameInput.value || '').trim().length >= 2;
+                      const userReady = !userInput || !st.xUsername || (userInput.value || '').trim().replace(/^@/, '') === st.xUsername;
+                      const pwdReady = !pwdInput || !st.xPassword || (pwdInput.value || '') === st.xPassword;
                       const contBtn = findClickableByRegex(/^continue$|^next$|^sign up$/i);
-                      if (contBtn && now - accountFilledAt > 1800) {
+                      if (contBtn && nameReady && userReady && pwdReady && now - accountFilledAt > 1800) {
                         accountFilledAt = now;
                         setTimeout(() => {
                           const b = findClickableByRegex(/^continue$|^next$|^sign up$/i);
@@ -681,10 +709,19 @@ object XAutoSignupHelper {
                     }
 
                     // 3. Post-onboarding redirect in SAME TAB to https://x.com/settings/account/login_verification
+                    const stillOnOnboardingPrompt =
+                      lowText.includes('privacy preferences') ||
+                      lowText.includes('customize your experience') ||
+                      lowText.includes('set up your account') ||
+                      lowText.includes("when's your birthday") ||
+                      lowText.includes('when’s your birthday') ||
+                      lowText.includes('we sent you a code');
                     const onHomeOrCompletedOnboarding =
-                      href.includes('/home') ||
-                      (privacyClickedAt > 0 && now - privacyClickedAt > 1600) ||
-                      (!href.includes('onboard') && !href.includes('login') && accountFilledAt > 0 && now - accountFilledAt > 3500);
+                      !stillOnOnboardingPrompt && (
+                        href.includes('/home') ||
+                        (privacyClickedAt > 0 && now - privacyClickedAt > 1200) ||
+                        (!href.includes('onboard') && !href.includes('login') && accountFilledAt > 0 && now - accountFilledAt > 3500)
+                      );
                     if (onHomeOrCompletedOnboarding && !isLoginVerificationUrl && now - loginVerificationNavAt > 4000) {
                       loginVerificationNavAt = now;
                       window.location.href = 'https://x.com/settings/account/login_verification';

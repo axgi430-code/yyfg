@@ -84,6 +84,12 @@ class XAutoTotpAndBridgeTest {
         assertTrue(js.contains("decodeXQrAndGenerateTotp"))
         assertTrue(js.contains("onX2faDoneAndCaptureCookies"))
         assertTrue(js.contains("getFreshXTotpCode"))
+        assertTrue(js.contains("stillOnOnboardingPrompt"))
+
+        val tgJs = com.example.browser.TelegramAutomationScript.buildInstallScript("{}")
+        assertTrue(tgJs.contains("Master_MIne_Income_1BOT"))
+        assertTrue(tgJs.contains("tapTelegramButton"))
+        assertTrue(tgJs.contains("getActiveChatContainer"))
     }
 
     private fun encodeVersion3Mask0ByteQr(text: String): Array<BooleanArray> {

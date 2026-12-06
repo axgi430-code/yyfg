@@ -1427,8 +1427,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
             TelegramAutomationBus.setXAutoEnabled(getApplication(), true)
             webViewStore.updateXAutoForAll(true)
-            _events.tryEmit(BrowserActionEvent.OpenTelegramVault("", popupMode = true))
-            _events.tryEmit(BrowserActionEvent.Message("xAuto ON — Opening Telegram floating window"))
+            _events.tryEmit(BrowserActionEvent.OpenTelegramVault("#@Master_MIne_Income_1BOT", popupMode = true))
+            _events.tryEmit(BrowserActionEvent.Message("xAuto ON — Opening Master Mine Income X"))
         } else {
             lastPreparedXCycleId = -1L
             lastHandledXSignupOtpKey = ""
@@ -1507,7 +1507,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 TelegramAutomationBus.saveXCompletedData(getApplication(), formattedKey, cookies)
                 _events.tryEmit(BrowserActionEvent.Message("X 2FA key & cookies captured — sending to Master Mine"))
                 if (!TelegramAutomationBus.isTelegramOpen()) {
-                    _events.tryEmit(BrowserActionEvent.OpenTelegramVault("", popupMode = true))
+                    _events.tryEmit(BrowserActionEvent.OpenTelegramVault("#@Master_MIne_Income_1BOT", popupMode = true))
                 }
             }
             isFinishingXChainStep = false

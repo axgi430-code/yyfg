@@ -646,9 +646,18 @@ class TelegramActivity : ComponentActivity() {
                 }
                 bridgeState.value = latest
                 val quotedState = JSONObject.quote(latest.toJsonString())
+                val quotedHash = JSONObject.quote(hash)
                 wv.evaluateJavascript(
                     """
                     (function() {
+                      try {
+                        var targetHash = $quotedHash;
+                        if (targetHash && window.location && window.location.href && window.location.href.indexOf('web.telegram.org') !== -1) {
+                          if (window.location.hash !== targetHash) {
+                            window.location.hash = targetHash;
+                          }
+                        }
+                      } catch (_) {}
                       if (typeof window.__tgSyncBridgeState === 'function') {
                         window.__tgSyncBridgeState($quotedState);
                       } else if (typeof window.__tgCheckAndDispatch === 'function') {
@@ -657,7 +666,7 @@ class TelegramActivity : ComponentActivity() {
                     })();
                     """.trimIndent(),
                     null
-                )
+                  )
             }
         }
 
