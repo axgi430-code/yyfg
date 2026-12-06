@@ -98,6 +98,7 @@ import com.example.browser.AutomationPhase
 import com.example.browser.TelegramAutomationScript
 import com.example.browser.TelegramBridgeClient
 import com.example.browser.UrlUtils
+import com.example.browser.XAutomationPhase
 import com.example.ui.theme.BlastBrowserTheme
 import com.example.ui.theme.BlastEmeraldBright
 import kotlinx.coroutines.Dispatchers
@@ -322,9 +323,12 @@ class TelegramActivity : ComponentActivity() {
             params.gravity = Gravity.TOP or Gravity.START
             params.x = popupX
             params.y = popupY
-            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            params.flags = params.flags or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             params.dimAmount = 0f
             win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
             win.attributes = params
             win.setLayout(popupW, popupH)
         } else {
@@ -333,7 +337,10 @@ class TelegramActivity : ComponentActivity() {
             params.gravity = Gravity.CENTER
             params.x = 0
             params.y = 0
-            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
+            params.flags = params.flags and
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv() and
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             win.attributes = params
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -545,6 +552,56 @@ class TelegramActivity : ComponentActivity() {
             bridgeState.value = next
             appendLog("Cookies confirmed! Restarting cycle...", "SUCCESS")
         }
+
+        @JavascriptInterface
+        fun onXCredentialsCaptured(username: String, password: String) {
+            val next = TelegramBridgeClient.saveXCredentials(this@TelegramActivity, username, password)
+            bridgeState.value = next
+            appendLog("MMX creds captured: @$username", "SUCCESS")
+        }
+
+        @JavascriptInterface
+        fun onXEmailCaptured(email: String, blockedOtpsJson: String) {
+            val next = TelegramBridgeClient.saveXEmail(this@TelegramActivity, email, blockedOtpsJson)
+            bridgeState.value = next
+            appendLog("Taksly X email captured: $email -> Opening X mobile browser", "SUCCESS")
+            runOnUiThread {
+                setPopupMode(true)
+            }
+        }
+
+        @JavascriptInterface
+        fun updateXBlockedOtps(blockedOtpsJson: String) {
+            val next = TelegramBridgeClient.updateXBlockedOtps(this@TelegramActivity, blockedOtpsJson)
+            bridgeState.value = next
+        }
+
+        @JavascriptInterface
+        fun onXSignupOtpCaptured(otp: String, blockedOtpsJson: String) {
+            val next = TelegramBridgeClient.saveXSignupOtp(this@TelegramActivity, otp, blockedOtpsJson)
+            bridgeState.value = next
+            appendLog("X signup OTP captured: $otp", "SUCCESS")
+            runOnUiThread {
+                setPopupMode(true)
+            }
+        }
+
+        @JavascriptInterface
+        fun onX2faOtpCaptured(otp: String, blockedOtpsJson: String) {
+            val next = TelegramBridgeClient.saveX2faOtp(this@TelegramActivity, otp, blockedOtpsJson)
+            bridgeState.value = next
+            appendLog("X extra 2FA OTP captured: $otp", "SUCCESS")
+            runOnUiThread {
+                setPopupMode(true)
+            }
+        }
+
+        @JavascriptInterface
+        fun onXCompletedConfirmed() {
+            val next = TelegramBridgeClient.confirmXCompleted(this@TelegramActivity)
+            bridgeState.value = next
+            appendLog("X account creation done! Restarting cycle...", "SUCCESS")
+        }
     }
 
     @Composable
@@ -563,7 +620,7 @@ class TelegramActivity : ComponentActivity() {
             pendingFileCallback = null
         }
 
-        // Sync Auto status and phase regularly from main process (faster polling when Auto is ON)
+        // Sync Auto / xAuto status and phase regularly from main process
         LaunchedEffect(Unit) {
             while (true) {
                 val latest = withContext(Dispatchers.IO) {
@@ -573,7 +630,7 @@ class TelegramActivity : ComponentActivity() {
                     bridgeState.value = latest
                     pushStateToWebView()
                 }
-                delay(if (latest.autoEnabled) 350L else 1200L)
+                delay(if (latest.autoEnabled || latest.xAutoEnabled) 350L else 1200L)
             }
         }
 
@@ -608,7 +665,7 @@ class TelegramActivity : ComponentActivity() {
             val wv = telegramWebView
             if (wv != null && wv.canGoBack()) {
                 wv.goBack()
-            } else if (!isPopupMode.value && bridgeState.value.autoEnabled) {
+            } else if (!isPopupMode.value && (bridgeState.value.autoEnabled || bridgeState.value.xAutoEnabled)) {
                 setPopupMode(true)
             } else {
                 finish()
@@ -616,7 +673,20 @@ class TelegramActivity : ComponentActivity() {
         }
 
         val popupActive = isPopupMode.value
+        val anyAutoEnabled = state.autoEnabled || state.xAutoEnabled
         val pillLabel = when {
+            state.xAutoEnabled -> when (state.xPhase) {
+                XAutomationPhase.WAIT_MMX_CREDS -> "MMX..."
+                XAutomationPhase.WAIT_TAKSLY_EMAIL -> "Taksly..."
+                XAutomationPhase.X_SIGNUP -> "X Signup"
+                XAutomationPhase.NEED_X_SIGNUP_OTP -> "X OTP..."
+                XAutomationPhase.X_SIGNUP_OTP_READY -> "X OTP OK"
+                XAutomationPhase.X_TWO_FACTOR_ENROLL -> "X 2FA"
+                XAutomationPhase.NEED_X_2FA_OTP -> "2FA OTP..."
+                XAutomationPhase.X_2FA_OTP_READY -> "2FA OK"
+                XAutomationPhase.SEND_MMX_2FA_AND_COOKIES -> "Send X..."
+                XAutomationPhase.IDLE -> "xAuto ON"
+            }
             !state.autoEnabled -> "Auto OFF"
             state.phase == AutomationPhase.RUNNING_TASKL1 -> "Taskl1..."
             state.phase == AutomationPhase.RUNNING_PAYGO -> "PayGo..."
@@ -628,6 +698,18 @@ class TelegramActivity : ComponentActivity() {
         }
 
         val shortPopupLabel = when {
+            state.xAutoEnabled -> when (state.xPhase) {
+                XAutomationPhase.WAIT_MMX_CREDS -> "xMMX"
+                XAutomationPhase.WAIT_TAKSLY_EMAIL -> "xMail"
+                XAutomationPhase.X_SIGNUP -> "xWeb"
+                XAutomationPhase.NEED_X_SIGNUP_OTP -> "xOTP?"
+                XAutomationPhase.X_SIGNUP_OTP_READY -> "xOTP"
+                XAutomationPhase.X_TWO_FACTOR_ENROLL -> "x2FA"
+                XAutomationPhase.NEED_X_2FA_OTP -> "2FA?"
+                XAutomationPhase.X_2FA_OTP_READY -> "2FA"
+                XAutomationPhase.SEND_MMX_2FA_AND_COOKIES -> "xSend"
+                XAutomationPhase.IDLE -> "xAuto"
+            }
             !state.autoEnabled -> "OFF"
             state.phase == AutomationPhase.RUNNING_TASKL1 -> "Task1"
             state.phase == AutomationPhase.RUNNING_PAYGO -> "PayGo"
@@ -641,23 +723,27 @@ class TelegramActivity : ComponentActivity() {
         fun triggerChainStart(fromPopup: Boolean) {
             val latest = TelegramBridgeClient.getState(this@TelegramActivity)
             bridgeState.value = latest
-            if (!latest.autoEnabled) {
+            if (!latest.autoEnabled && !latest.xAutoEnabled) {
                 if (fromPopup) {
                     Toast.makeText(
                         this@TelegramActivity,
-                        "Turn ON 'Auto' in Main Browser first",
+                        "Turn ON 'Auto' or 'xAuto' in Main Browser first",
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
                     scope.launch {
                         snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar("Turn ON 'Auto' in Main Browser first")
+                        snackbarHostState.showSnackbar("Turn ON 'Auto' or 'xAuto' in Main Browser first")
                     }
                 }
             } else {
-                val started = TelegramBridgeClient.startChain(this@TelegramActivity)
+                val started = if (latest.xAutoEnabled) {
+                    TelegramBridgeClient.startXChain(this@TelegramActivity)
+                } else {
+                    TelegramBridgeClient.startChain(this@TelegramActivity)
+                }
                 bridgeState.value = started
-                appendLog("Chain Start pressed", "SUCCESS")
+                appendLog(if (latest.xAutoEnabled) "xAuto Chain Start pressed" else "Chain Start pressed", "SUCCESS")
                 val quoted = JSONObject.quote(started.toJsonString())
                 telegramWebView?.evaluateJavascript(
                     "if (typeof window.__tgSyncBridgeState === 'function') { window.__tgSyncBridgeState($quoted); } if (typeof window.__tgForceStartChain === 'function') { window.__tgForceStartChain(); }",
@@ -723,7 +809,7 @@ class TelegramActivity : ComponentActivity() {
                                                 modifier = Modifier
                                                     .size(6.dp)
                                                     .background(
-                                                        if (state.autoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.outline,
+                                                        if (anyAutoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.outline,
                                                         CircleShape
                                                     )
                                             )
@@ -783,14 +869,14 @@ class TelegramActivity : ComponentActivity() {
 
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (state.autoEnabled) {
+                                        color = if (anyAutoEnabled) {
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
                                         },
                                         border = BorderStroke(
                                             1.dp,
-                                            if (state.autoEnabled) {
+                                            if (anyAutoEnabled) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
                                                 MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
@@ -809,7 +895,7 @@ class TelegramActivity : ComponentActivity() {
                                             Icon(
                                                 imageVector = Icons.Rounded.Bolt,
                                                 contentDescription = "Chain Start",
-                                                tint = if (state.autoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (anyAutoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(11.dp)
                                             )
                                             Spacer(modifier = Modifier.width(2.dp))
@@ -817,7 +903,7 @@ class TelegramActivity : ComponentActivity() {
                                                 text = "Start",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (state.autoEnabled) {
+                                                color = if (anyAutoEnabled) {
                                                     MaterialTheme.colorScheme.onPrimaryContainer
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -899,14 +985,14 @@ class TelegramActivity : ComponentActivity() {
 
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (state.autoEnabled) {
+                                        color = if (anyAutoEnabled) {
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
                                         },
                                         border = BorderStroke(
                                             1.dp,
-                                            if (state.autoEnabled) {
+                                            if (anyAutoEnabled) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
                                                 MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
@@ -925,7 +1011,7 @@ class TelegramActivity : ComponentActivity() {
                                             Icon(
                                                 imageVector = Icons.Rounded.Bolt,
                                                 contentDescription = pillLabel,
-                                                tint = if (state.autoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (anyAutoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
@@ -933,7 +1019,7 @@ class TelegramActivity : ComponentActivity() {
                                                 text = pillLabel,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (state.autoEnabled) {
+                                                color = if (anyAutoEnabled) {
                                                     MaterialTheme.colorScheme.onPrimaryContainer
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -1049,13 +1135,13 @@ class TelegramActivity : ComponentActivity() {
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .background(
-                                                    if (state.autoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.outline,
+                                                    if (anyAutoEnabled) BlastEmeraldBright else MaterialTheme.colorScheme.outline,
                                                     CircleShape
                                                 )
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Automation Logs (${if (state.autoEnabled) "Auto ON" else "Auto OFF"})",
+                                            text = "Automation Logs (${when { state.xAutoEnabled -> "xAuto ON"; state.autoEnabled -> "Auto ON"; else -> "OFF" }})",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold
                                         )

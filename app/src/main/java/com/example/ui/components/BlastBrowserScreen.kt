@@ -69,6 +69,7 @@ fun BlastBrowserScreen(
     val clearInProgress by browserViewModel.clearInProgress.collectAsStateWithLifecycle()
     val cameraPermissionEnabled by browserViewModel.cameraPermissionEnabled.collectAsStateWithLifecycle()
     val osCameraGranted by browserViewModel.osCameraGranted.collectAsStateWithLifecycle()
+    val xAutoEnabled by browserViewModel.xAutoEnabled.collectAsStateWithLifecycle()
     val cloneInstallState by browserViewModel.cloneInstallState.collectAsStateWithLifecycle()
     val pinnedLinks by pinnedLinksViewModel.pinnedLinks.collectAsStateWithLifecycle()
 
@@ -343,6 +344,8 @@ fun BlastBrowserScreen(
                     onToggleUtls = { browserViewModel.toggleUtlsEngine() },
                     onShowUtlsDialog = { showUtlsDialog = true },
                     onToggleAutoSignup = { browserViewModel.toggleAutoSignup() },
+                    xAutoEnabled = xAutoEnabled,
+                    onToggleXAuto = { browserViewModel.toggleXAuto() },
                     onOpenUserAgent = { showUserAgentSheet = true },
                     cameraEnabled = cameraPermissionEnabled,
                     onToggleCamera = { handleToggleCameraPermission() },
@@ -472,6 +475,12 @@ fun BlastBrowserScreen(
                             },
                             onSignupCompletedCandidate = { bId ->
                                 browserViewModel.onSignupCompletedCandidateFromBridge(bId)
+                            },
+                            onRequestXOtpFromTelegram = { isExtra2fa ->
+                                browserViewModel.requestXOtpFromBridge(isExtra2fa)
+                            },
+                            onXCompletedAndSendToTelegram = {
+                                browserViewModel.onXCompletedAndSendToTelegram()
                             }
                         )
                     }

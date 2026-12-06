@@ -83,6 +83,8 @@ fun BottomActionMenu(
     onToggleUtls: () -> Unit = {},
     onShowUtlsDialog: () -> Unit = {},
     onToggleAutoSignup: () -> Unit,
+    xAutoEnabled: Boolean = false,
+    onToggleXAuto: () -> Unit = {},
     onOpenUserAgent: () -> Unit,
     cameraEnabled: Boolean = false,
     onToggleCamera: () -> Unit = {},
@@ -205,6 +207,20 @@ fun BottomActionMenu(
                     highlighted = autoSignupEnabled,
                     accentDotColor = if (autoSignupEnabled) BlastEmeraldBright else null,
                     onClick = onToggleAutoSignup
+                )
+            }
+
+            item(key = "x_auto_signup") {
+                ActionMenuPill(
+                    label = if (xAutoEnabled) "xAuto ON" else "xAuto",
+                    icon = Icons.Rounded.Bolt,
+                    testTag = "x_auto_button",
+                    highlighted = xAutoEnabled,
+                    accentDotColor = if (xAutoEnabled) Color.White else null,
+                    activeContainerColor = if (xAutoEnabled) BlastEmerald else null,
+                    activeContentColor = if (xAutoEnabled) Color.White else null,
+                    activeBorderColor = if (xAutoEnabled) BlastEmeraldBright else null,
+                    onClick = onToggleXAuto
                 )
             }
 

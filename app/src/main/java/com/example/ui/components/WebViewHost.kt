@@ -45,6 +45,9 @@ fun WebViewHost(
     onRequestOtpFromTelegram: () -> Unit = {},
     onHumanOrErrorDetected: (reason: String) -> Unit = {},
     onSignupCompletedCandidate: (browserId: String) -> Unit = {},
+    onRequestXOtpFromTelegram: (isExtra2fa: Boolean) -> Unit = {},
+    onXCompletedAndSendToTelegram: () -> Unit = {},
+    onXHumanOrErrorDetected: (reason: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentOnPageStarted = rememberUpdatedState(onPageStarted)
@@ -62,6 +65,9 @@ fun WebViewHost(
     val currentOnRequestOtp = rememberUpdatedState(onRequestOtpFromTelegram)
     val currentOnHumanOrError = rememberUpdatedState(onHumanOrErrorDetected)
     val currentOnSignupCandidate = rememberUpdatedState(onSignupCompletedCandidate)
+    val currentOnRequestXOtp = rememberUpdatedState(onRequestXOtpFromTelegram)
+    val currentOnXCompleted = rememberUpdatedState(onXCompletedAndSendToTelegram)
+    val currentOnXHumanOrError = rememberUpdatedState(onXHumanOrErrorDetected)
 
     val callbacks = remember {
         WebViewCallbacks(
@@ -79,7 +85,10 @@ fun WebViewHost(
             onVerifyLocalCaCert = { err -> currentOnVerifyLocalCa.value(err) },
             onRequestOtpFromTelegram = { currentOnRequestOtp.value() },
             onHumanOrErrorDetected = { reason -> currentOnHumanOrError.value(reason) },
-            onSignupCompletedCandidate = { bId -> currentOnSignupCandidate.value(bId) }
+            onSignupCompletedCandidate = { bId -> currentOnSignupCandidate.value(bId) },
+            onRequestXOtpFromTelegram = { isExtra2fa -> currentOnRequestXOtp.value(isExtra2fa) },
+            onXCompletedAndSendToTelegram = { currentOnXCompleted.value() },
+            onXHumanOrErrorDetected = { reason -> currentOnXHumanOrError.value(reason) }
         )
     }
 

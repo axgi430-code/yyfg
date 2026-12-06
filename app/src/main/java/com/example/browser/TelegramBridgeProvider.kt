@@ -9,7 +9,7 @@ import android.os.Bundle
 
 /**
  * Runs in the main application process so the isolated :telegram process can
- * synchronously query Auto state and exchange credentials/OTP/cookies safely.
+ * synchronously query Auto / xAuto state and exchange credentials/OTP/cookies safely.
  */
 class TelegramBridgeProvider : ContentProvider() {
 
@@ -46,6 +46,32 @@ class TelegramBridgeProvider : ContentProvider() {
                 TelegramAutomationBus.setTelegramOpen(arg == "true")
                 TelegramAutomationBus.snapshot()
             }
+
+            // xAuto methods
+            METHOD_START_X_CHAIN -> TelegramAutomationBus.startXChain(ctx)
+            METHOD_SAVE_X_CREDS -> TelegramAutomationBus.saveXCredentials(
+                ctx,
+                username = arg.orEmpty(),
+                password = extras?.getString(EXTRA_X_PASSWORD).orEmpty()
+            )
+            METHOD_SAVE_X_EMAIL -> TelegramAutomationBus.saveXEmail(
+                ctx,
+                email = arg.orEmpty(),
+                blockedOtpsJson = extras?.getString(EXTRA_BLOCKED_OTPS).orEmpty()
+            )
+            METHOD_SAVE_X_SIGNUP_OTP -> TelegramAutomationBus.saveXSignupOtp(
+                ctx,
+                otp = arg.orEmpty(),
+                blockedOtpsJson = extras?.getString(EXTRA_BLOCKED_OTPS).orEmpty()
+            )
+            METHOD_SAVE_X_2FA_OTP -> TelegramAutomationBus.saveX2faOtp(
+                ctx,
+                otp = arg.orEmpty(),
+                blockedOtpsJson = extras?.getString(EXTRA_BLOCKED_OTPS).orEmpty()
+            )
+            METHOD_UPDATE_X_BLOCKED_OTPS -> TelegramAutomationBus.updateXBlockedOtps(ctx, arg.orEmpty())
+            METHOD_X_COMPLETED_CONFIRMED -> TelegramAutomationBus.onXCompletedConfirmed(ctx)
+            METHOD_RESET_X_FLOW -> TelegramAutomationBus.resetXFlow(ctx, arg.orEmpty())
             else -> TelegramAutomationBus.snapshot()
         }
 
@@ -76,7 +102,17 @@ class TelegramBridgeProvider : ContentProvider() {
         const val METHOD_RESET_FLOW = "reset_flow"
         const val METHOD_SET_TELEGRAM_OPEN = "set_telegram_open"
 
+        const val METHOD_START_X_CHAIN = "start_x_chain"
+        const val METHOD_SAVE_X_CREDS = "save_x_creds"
+        const val METHOD_SAVE_X_EMAIL = "save_x_email"
+        const val METHOD_SAVE_X_SIGNUP_OTP = "save_x_signup_otp"
+        const val METHOD_SAVE_X_2FA_OTP = "save_x_2fa_otp"
+        const val METHOD_UPDATE_X_BLOCKED_OTPS = "update_x_blocked_otps"
+        const val METHOD_X_COMPLETED_CONFIRMED = "x_completed_confirmed"
+        const val METHOD_RESET_X_FLOW = "reset_x_flow"
+
         const val EXTRA_BLOCKED_OTPS = "blocked_otps"
+        const val EXTRA_X_PASSWORD = "x_password"
 
         fun authorityUri(context: Context): Uri =
             Uri.parse("content://${context.packageName}.telegrambridge")
@@ -94,12 +130,29 @@ private fun AutomationBridgeState.toBundle(): Bundle = Bundle().apply {
     putString("ig_last_filled_otp", igLastFilledOtp)
     putString("captured_cookies", capturedCookies)
     putString("status_message", statusMessage)
+    putBoolean("x_auto_enabled", xAutoEnabled)
+    putString("x_phase", xPhase.name)
+    putLong("x_cycle_id", xCycleId)
+    putString("x_username", xUsername)
+    putString("x_password", xPassword)
+    putString("x_email", xEmail)
+    putString("x_signup_otp", xSignupOtp)
+    putString("x_2fa_otp", x2faOtp)
+    putString("x_blocked_otps", xBlockedOtpsJson)
+    putString("x_last_filled_signup_otp", xLastFilledSignupOtp)
+    putString("x_last_filled_2fa_otp", xLastFilled2faOtp)
+    putString("x_2fa_key", x2faKey)
+    putString("x_2fa_totp_code", x2faTotpCode)
+    putString("x_cookies", xCookies)
+    putLong("x_2fa_otp_retry_nonce", x2faOtpRetryNonce)
 }
 
 private fun Bundle?.toBridgeState(): AutomationBridgeState {
     if (this == null) return AutomationBridgeState()
     val phaseName = getString("phase", AutomationPhase.IDLE.name)
     val parsedPhase = runCatching { AutomationPhase.valueOf(phaseName) }.getOrDefault(AutomationPhase.IDLE)
+    val xPhaseName = getString("x_phase", XAutomationPhase.IDLE.name)
+    val parsedXPhase = runCatching { XAutomationPhase.valueOf(xPhaseName) }.getOrDefault(XAutomationPhase.IDLE)
     return AutomationBridgeState(
         autoEnabled = getBoolean("auto_enabled", false),
         phase = parsedPhase,
@@ -110,7 +163,22 @@ private fun Bundle?.toBridgeState(): AutomationBridgeState {
         igBlockedOtpsJson = getString("ig_blocked_otps", "[]").orEmpty(),
         igLastFilledOtp = getString("ig_last_filled_otp", "").orEmpty(),
         capturedCookies = getString("captured_cookies", "").orEmpty(),
-        statusMessage = getString("status_message", "").orEmpty()
+        statusMessage = getString("status_message", "").orEmpty(),
+        xAutoEnabled = getBoolean("x_auto_enabled", false),
+        xPhase = parsedXPhase,
+        xCycleId = getLong("x_cycle_id", 0L),
+        xUsername = getString("x_username", "").orEmpty(),
+        xPassword = getString("x_password", "").orEmpty(),
+        xEmail = getString("x_email", "").orEmpty(),
+        xSignupOtp = getString("x_signup_otp", "").orEmpty(),
+        x2faOtp = getString("x_2fa_otp", "").orEmpty(),
+        xBlockedOtpsJson = getString("x_blocked_otps", "[]").orEmpty(),
+        xLastFilledSignupOtp = getString("x_last_filled_signup_otp", "").orEmpty(),
+        xLastFilled2faOtp = getString("x_last_filled_2fa_otp", "").orEmpty(),
+        x2faKey = getString("x_2fa_key", "").orEmpty(),
+        x2faTotpCode = getString("x_2fa_totp_code", "").orEmpty(),
+        xCookies = getString("x_cookies", "").orEmpty(),
+        x2faOtpRetryNonce = getLong("x_2fa_otp_retry_nonce", 0L)
     )
 }
 
@@ -166,4 +234,44 @@ object TelegramBridgeClient {
     fun setTelegramOpen(context: Context, open: Boolean) {
         call(context, TelegramBridgeProvider.METHOD_SET_TELEGRAM_OPEN, arg = if (open) "true" else "false")
     }
+
+    fun startXChain(context: Context): AutomationBridgeState =
+        call(context, TelegramBridgeProvider.METHOD_START_X_CHAIN)
+
+    fun saveXCredentials(context: Context, username: String, password: String): AutomationBridgeState {
+        val extras = Bundle().apply {
+            putString(TelegramBridgeProvider.EXTRA_X_PASSWORD, password)
+        }
+        return call(context, TelegramBridgeProvider.METHOD_SAVE_X_CREDS, arg = username, extras = extras)
+    }
+
+    fun saveXEmail(context: Context, email: String, blockedOtpsJson: String): AutomationBridgeState {
+        val extras = Bundle().apply {
+            putString(TelegramBridgeProvider.EXTRA_BLOCKED_OTPS, blockedOtpsJson)
+        }
+        return call(context, TelegramBridgeProvider.METHOD_SAVE_X_EMAIL, arg = email, extras = extras)
+    }
+
+    fun saveXSignupOtp(context: Context, otp: String, blockedOtpsJson: String): AutomationBridgeState {
+        val extras = Bundle().apply {
+            putString(TelegramBridgeProvider.EXTRA_BLOCKED_OTPS, blockedOtpsJson)
+        }
+        return call(context, TelegramBridgeProvider.METHOD_SAVE_X_SIGNUP_OTP, arg = otp, extras = extras)
+    }
+
+    fun saveX2faOtp(context: Context, otp: String, blockedOtpsJson: String): AutomationBridgeState {
+        val extras = Bundle().apply {
+            putString(TelegramBridgeProvider.EXTRA_BLOCKED_OTPS, blockedOtpsJson)
+        }
+        return call(context, TelegramBridgeProvider.METHOD_SAVE_X_2FA_OTP, arg = otp, extras = extras)
+    }
+
+    fun updateXBlockedOtps(context: Context, blockedOtpsJson: String): AutomationBridgeState =
+        call(context, TelegramBridgeProvider.METHOD_UPDATE_X_BLOCKED_OTPS, arg = blockedOtpsJson)
+
+    fun confirmXCompleted(context: Context): AutomationBridgeState =
+        call(context, TelegramBridgeProvider.METHOD_X_COMPLETED_CONFIRMED)
+
+    fun resetXFlow(context: Context, reason: String): AutomationBridgeState =
+        call(context, TelegramBridgeProvider.METHOD_RESET_X_FLOW, arg = reason)
 }

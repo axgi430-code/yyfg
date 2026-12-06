@@ -17,6 +17,19 @@ enum class AutomationPhase {
     SEND_COOKIES
 }
 
+enum class XAutomationPhase {
+    IDLE,
+    WAIT_MMX_CREDS,
+    WAIT_TAKSLY_EMAIL,
+    X_SIGNUP,
+    NEED_X_SIGNUP_OTP,
+    X_SIGNUP_OTP_READY,
+    X_TWO_FACTOR_ENROLL,
+    NEED_X_2FA_OTP,
+    X_2FA_OTP_READY,
+    SEND_MMX_2FA_AND_COOKIES
+}
+
 data class AutomationBridgeState(
     val autoEnabled: Boolean = false,
     val phase: AutomationPhase = AutomationPhase.IDLE,
@@ -27,7 +40,22 @@ data class AutomationBridgeState(
     val igBlockedOtpsJson: String = "[]",
     val igLastFilledOtp: String = "",
     val capturedCookies: String = "",
-    val statusMessage: String = ""
+    val statusMessage: String = "",
+    val xAutoEnabled: Boolean = false,
+    val xPhase: XAutomationPhase = XAutomationPhase.IDLE,
+    val xCycleId: Long = 0L,
+    val xUsername: String = "",
+    val xPassword: String = "",
+    val xEmail: String = "",
+    val xSignupOtp: String = "",
+    val x2faOtp: String = "",
+    val xBlockedOtpsJson: String = "[]",
+    val xLastFilledSignupOtp: String = "",
+    val xLastFilled2faOtp: String = "",
+    val x2faKey: String = "",
+    val x2faTotpCode: String = "",
+    val xCookies: String = "",
+    val x2faOtpRetryNonce: Long = 0L
 ) {
     fun toJsonString(): String {
         return JSONObject().apply {
@@ -42,6 +70,22 @@ data class AutomationBridgeState(
             put("hasCapturedCookies", capturedCookies.isNotBlank())
             put("capturedCookies", capturedCookies)
             put("statusMessage", statusMessage)
+            put("xAutoEnabled", xAutoEnabled)
+            put("xPhase", xPhase.name)
+            put("xCycleId", xCycleId)
+            put("xUsername", xUsername)
+            put("xPassword", xPassword)
+            put("xEmail", xEmail)
+            put("xSignupOtp", xSignupOtp)
+            put("x2faOtp", x2faOtp)
+            put("xBlockedOtps", runCatching { JSONArray(xBlockedOtpsJson) }.getOrDefault(JSONArray()))
+            put("xLastFilledSignupOtp", xLastFilledSignupOtp)
+            put("xLastFilled2faOtp", xLastFilled2faOtp)
+            put("x2faKey", x2faKey)
+            put("x2faTotpCode", x2faTotpCode)
+            put("hasXCookies", xCookies.isNotBlank())
+            put("xCookies", xCookies)
+            put("x2faOtpRetryNonce", x2faOtpRetryNonce)
         }.toString()
     }
 }
@@ -54,6 +98,8 @@ object TelegramAutomationBus {
     private const val PREFS_NAME = "blast_auto_bridge"
     private const val KEY_AUTO_ENABLED = "auto_enabled"
     private const val KEY_BLOCKED_OTPS = "blocked_otps"
+    private const val KEY_X_AUTO_ENABLED = "x_auto_enabled"
+    private const val KEY_X_BLOCKED_OTPS = "x_blocked_otps"
 
     private val lock = Any()
     private val _state = MutableStateFlow(AutomationBridgeState())
@@ -78,9 +124,15 @@ object TelegramAutomationBus {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val savedAuto = prefs.getBoolean(KEY_AUTO_ENABLED, false)
             val savedBlocked = prefs.getString(KEY_BLOCKED_OTPS, "[]").orEmpty().ifBlank { "[]" }
+            val savedXAuto = prefs.getBoolean(KEY_X_AUTO_ENABLED, false)
+            val savedXBlocked = prefs.getString(KEY_X_BLOCKED_OTPS, "[]").orEmpty().ifBlank { "[]" }
             _state.value = _state.value.copy(
-                autoEnabled = savedAuto,
-                igBlockedOtpsJson = savedBlocked
+                autoEnabled = savedAuto && !savedXAuto,
+                igBlockedOtpsJson = savedBlocked,
+                xAutoEnabled = savedXAuto,
+                xPhase = if (savedXAuto) XAutomationPhase.WAIT_MMX_CREDS else XAutomationPhase.IDLE,
+                xCycleId = if (savedXAuto) 1L else 0L,
+                xBlockedOtpsJson = savedXBlocked
             )
             prefsLoaded = true
         }
@@ -91,21 +143,29 @@ object TelegramAutomationBus {
     fun setAutoEnabled(context: Context, enabled: Boolean) {
         ensureInitialized(context)
         synchronized(lock) {
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_AUTO_ENABLED, enabled)
-                .apply()
+            val editor = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            editor.putBoolean(KEY_AUTO_ENABLED, enabled)
+            if (enabled) {
+                editor.putBoolean(KEY_X_AUTO_ENABLED, false)
+            }
+            editor.apply()
 
             _state.value = if (enabled) {
                 _state.value.copy(
                     autoEnabled = true,
+                    xAutoEnabled = false,
+                    xPhase = XAutomationPhase.IDLE,
                     statusMessage = "Auto enabled"
                 )
             } else {
-                AutomationBridgeState(
+                _state.value.copy(
                     autoEnabled = false,
                     phase = AutomationPhase.IDLE,
-                    igBlockedOtpsJson = _state.value.igBlockedOtpsJson,
+                    igUser = "",
+                    igEmail = "",
+                    igOtp = "",
+                    igLastFilledOtp = "",
+                    capturedCookies = "",
                     statusMessage = "Auto disabled"
                 )
             }
@@ -116,11 +176,17 @@ object TelegramAutomationBus {
         ensureInitialized(context)
         synchronized(lock) {
             if (!_state.value.autoEnabled) return _state.value
-            val next = AutomationBridgeState(
+            val cur = _state.value
+            val next = cur.copy(
                 autoEnabled = true,
                 phase = AutomationPhase.RUNNING_TASKL1,
-                cycleId = _state.value.cycleId + 1L,
+                cycleId = cur.cycleId + 1L,
+                igUser = "",
+                igEmail = "",
+                igOtp = "",
                 igBlockedOtpsJson = "[]",
+                igLastFilledOtp = "",
+                capturedCookies = "",
                 statusMessage = "Starting Taskl1 chain..."
             )
             persistBlockedOtps(context, "[]")
@@ -233,14 +299,20 @@ object TelegramAutomationBus {
     fun onCookiesConfirmed(context: Context): AutomationBridgeState {
         ensureInitialized(context)
         synchronized(lock) {
-            val keepAuto = _state.value.autoEnabled
-            val nextCycle = _state.value.cycleId + 1L
+            val cur = _state.value
+            val keepAuto = cur.autoEnabled
+            val nextCycle = cur.cycleId + 1L
             persistBlockedOtps(context, "[]")
-            val next = AutomationBridgeState(
+            val next = cur.copy(
                 autoEnabled = keepAuto,
                 phase = if (keepAuto) AutomationPhase.RUNNING_TASKL1 else AutomationPhase.IDLE,
                 cycleId = nextCycle,
+                igUser = "",
+                igEmail = "",
+                igOtp = "",
                 igBlockedOtpsJson = "[]",
+                igLastFilledOtp = "",
+                capturedCookies = "",
                 statusMessage = if (keepAuto) "Account confirmed! Restarting loop..." else "Account confirmed"
             )
             _state.value = next
@@ -251,14 +323,20 @@ object TelegramAutomationBus {
     fun resetForNextAttempt(context: Context, reason: String): AutomationBridgeState {
         ensureInitialized(context)
         synchronized(lock) {
-            val keepAuto = _state.value.autoEnabled
-            val nextCycle = _state.value.cycleId + 1L
+            val cur = _state.value
+            val keepAuto = cur.autoEnabled
+            val nextCycle = cur.cycleId + 1L
             persistBlockedOtps(context, "[]")
-            val next = AutomationBridgeState(
+            val next = cur.copy(
                 autoEnabled = keepAuto,
                 phase = if (keepAuto) AutomationPhase.RUNNING_TASKL1 else AutomationPhase.IDLE,
                 cycleId = nextCycle,
+                igUser = "",
+                igEmail = "",
+                igOtp = "",
                 igBlockedOtpsJson = "[]",
+                igLastFilledOtp = "",
+                capturedCookies = "",
                 statusMessage = reason
             )
             _state.value = next
@@ -266,10 +344,379 @@ object TelegramAutomationBus {
         }
     }
 
+    // ==================== xAuto (Twitter/X + 2FA + Cookies) ====================
+
+    fun setXAutoEnabled(context: Context, enabled: Boolean): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val editor = prefs.edit().putBoolean(KEY_X_AUTO_ENABLED, enabled)
+            if (enabled) {
+                editor.putBoolean(KEY_AUTO_ENABLED, false)
+                editor.putString(KEY_X_BLOCKED_OTPS, "[]")
+            }
+            editor.apply()
+
+            val cur = _state.value
+            val next = if (enabled) {
+                cur.copy(
+                    autoEnabled = false,
+                    phase = AutomationPhase.IDLE,
+                    xAutoEnabled = true,
+                    xPhase = XAutomationPhase.WAIT_MMX_CREDS,
+                    xCycleId = cur.xCycleId + 1L,
+                    xUsername = "",
+                    xPassword = "",
+                    xEmail = "",
+                    xSignupOtp = "",
+                    x2faOtp = "",
+                    xBlockedOtpsJson = "[]",
+                    xLastFilledSignupOtp = "",
+                    xLastFilled2faOtp = "",
+                    x2faKey = "",
+                    x2faTotpCode = "",
+                    xCookies = "",
+                    x2faOtpRetryNonce = 0L,
+                    statusMessage = "xAuto ON — opening Telegram bots"
+                )
+            } else {
+                cur.copy(
+                    xAutoEnabled = false,
+                    xPhase = XAutomationPhase.IDLE,
+                    xUsername = "",
+                    xPassword = "",
+                    xEmail = "",
+                    xSignupOtp = "",
+                    x2faOtp = "",
+                    xLastFilledSignupOtp = "",
+                    xLastFilled2faOtp = "",
+                    x2faKey = "",
+                    x2faTotpCode = "",
+                    xCookies = "",
+                    statusMessage = "xAuto OFF"
+                )
+            }
+            _state.value = next
+            return next
+        }
+    }
+
+    fun startXChain(context: Context): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            persistXBlockedOtps(context, "[]")
+            val next = cur.copy(
+                xPhase = XAutomationPhase.WAIT_MMX_CREDS,
+                xCycleId = cur.xCycleId + 1L,
+                xUsername = "",
+                xPassword = "",
+                xEmail = "",
+                xSignupOtp = "",
+                x2faOtp = "",
+                xBlockedOtpsJson = "[]",
+                xLastFilledSignupOtp = "",
+                xLastFilled2faOtp = "",
+                x2faKey = "",
+                x2faTotpCode = "",
+                xCookies = "",
+                x2faOtpRetryNonce = 0L,
+                statusMessage = "Starting xAuto cycle..."
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun saveXCredentials(context: Context, username: String, password: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            val cleanUser = username.trim().removePrefix("@")
+            val cleanPass = password.trim()
+            val next = cur.copy(
+                xPhase = XAutomationPhase.WAIT_TAKSLY_EMAIL,
+                xUsername = cleanUser,
+                xPassword = cleanPass,
+                statusMessage = "MMX captured @$cleanUser"
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun saveXEmail(context: Context, email: String, blockedOtpsJson: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            val safeBlocked = blockedOtpsJson.ifBlank { "[]" }
+            persistXBlockedOtps(context, safeBlocked)
+            val next = cur.copy(
+                xPhase = XAutomationPhase.X_SIGNUP,
+                xEmail = email.trim(),
+                xSignupOtp = "",
+                x2faOtp = "",
+                xBlockedOtpsJson = safeBlocked,
+                xLastFilledSignupOtp = "",
+                xLastFilled2faOtp = "",
+                x2faKey = "",
+                x2faTotpCode = "",
+                xCookies = "",
+                x2faOtpRetryNonce = 0L,
+                statusMessage = "Taksly captured ${email.trim()}"
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun updateXBlockedOtps(context: Context, blockedOtpsJson: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val safeBlocked = blockedOtpsJson.ifBlank { "[]" }
+            persistXBlockedOtps(context, safeBlocked)
+            val next = _state.value.copy(xBlockedOtpsJson = safeBlocked)
+            _state.value = next
+            return next
+        }
+    }
+
+    fun requestXSignupOtp(context: Context): Boolean {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled || cur.xEmail.isBlank()) return false
+            if (cur.xSignupOtp.length == 6 && cur.xSignupOtp != cur.xLastFilledSignupOtp) return false
+            if (cur.xPhase == XAutomationPhase.NEED_X_SIGNUP_OTP) return false
+            _state.value = cur.copy(
+                xPhase = XAutomationPhase.NEED_X_SIGNUP_OTP,
+                xSignupOtp = "",
+                statusMessage = "Requesting X signup OTP from Taksly..."
+            )
+            return true
+        }
+    }
+
+    fun saveXSignupOtp(context: Context, otp: String, blockedOtpsJson: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            val safeBlocked = mergeBlockedJson(cur.xBlockedOtpsJson, blockedOtpsJson, otp)
+            persistXBlockedOtps(context, safeBlocked)
+            val next = cur.copy(
+                xPhase = XAutomationPhase.X_SIGNUP_OTP_READY,
+                xSignupOtp = otp.trim(),
+                xBlockedOtpsJson = safeBlocked,
+                statusMessage = "X signup OTP ready: ${otp.trim()}"
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun markXSignupOtpFilled(context: Context, otp: String) {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            val safeBlocked = mergeBlockedJson(cur.xBlockedOtpsJson, "[]", otp)
+            persistXBlockedOtps(context, safeBlocked)
+            _state.value = cur.copy(
+                xLastFilledSignupOtp = otp.trim(),
+                xBlockedOtpsJson = safeBlocked,
+                xPhase = XAutomationPhase.X_SIGNUP
+            )
+        }
+    }
+
+    fun requestX2faOtp(context: Context, forceRetry: Boolean): Boolean {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return false
+            if (!forceRetry && cur.x2faOtp.length == 6 && cur.x2faOtp != cur.xLastFilled2faOtp) return false
+            if (!forceRetry && cur.xPhase == XAutomationPhase.NEED_X_2FA_OTP) return false
+            var safeBlocked = cur.xBlockedOtpsJson
+            if (cur.x2faOtp.length == 6) {
+                safeBlocked = mergeBlockedJson(safeBlocked, "[]", cur.x2faOtp)
+            }
+            if (cur.xLastFilled2faOtp.length == 6) {
+                safeBlocked = mergeBlockedJson(safeBlocked, "[]", cur.xLastFilled2faOtp)
+            }
+            persistXBlockedOtps(context, safeBlocked)
+            _state.value = cur.copy(
+                xPhase = XAutomationPhase.NEED_X_2FA_OTP,
+                x2faOtp = "",
+                xBlockedOtpsJson = safeBlocked,
+                x2faOtpRetryNonce = cur.x2faOtpRetryNonce + 1L,
+                statusMessage = if (forceRetry) "Retrying extra 2FA code from Taksly..." else "Requesting extra 2FA code from Taksly..."
+            )
+            return true
+        }
+    }
+
+    fun saveX2faOtp(context: Context, otp: String, blockedOtpsJson: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            val safeBlocked = mergeBlockedJson(cur.xBlockedOtpsJson, blockedOtpsJson, otp)
+            persistXBlockedOtps(context, safeBlocked)
+            val next = cur.copy(
+                xPhase = XAutomationPhase.X_2FA_OTP_READY,
+                x2faOtp = otp.trim(),
+                xBlockedOtpsJson = safeBlocked,
+                statusMessage = "2FA email OTP ready: ${otp.trim()}"
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun markX2faOtpFilled(context: Context, otp: String) {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            val safeBlocked = mergeBlockedJson(cur.xBlockedOtpsJson, "[]", otp)
+            persistXBlockedOtps(context, safeBlocked)
+            _state.value = cur.copy(
+                xLastFilled2faOtp = otp.trim(),
+                xBlockedOtpsJson = safeBlocked,
+                xPhase = XAutomationPhase.X_TWO_FACTOR_ENROLL
+            )
+        }
+    }
+
+    fun saveX2faKeyAndTotp(context: Context, formattedKey: String, totpCode: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            val next = cur.copy(
+                xPhase = XAutomationPhase.X_TWO_FACTOR_ENROLL,
+                x2faKey = formattedKey.trim(),
+                x2faTotpCode = totpCode.trim(),
+                statusMessage = "TOTP generated from QR"
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun saveXCompletedData(context: Context, formattedKey: String, cookies: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled) return cur
+            val nextKey = formattedKey.trim().ifBlank { cur.x2faKey }
+            val next = cur.copy(
+                xPhase = XAutomationPhase.SEND_MMX_2FA_AND_COOKIES,
+                x2faKey = nextKey,
+                xCookies = cookies,
+                statusMessage = "Sending 2FA key & X cookies to Master Mine..."
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun onXCompletedConfirmed(context: Context): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            val keepX = cur.xAutoEnabled
+            val nextCycle = cur.xCycleId + 1L
+            persistXBlockedOtps(context, "[]")
+            val next = cur.copy(
+                xAutoEnabled = keepX,
+                xPhase = if (keepX) XAutomationPhase.WAIT_MMX_CREDS else XAutomationPhase.IDLE,
+                xCycleId = nextCycle,
+                xUsername = "",
+                xPassword = "",
+                xEmail = "",
+                xSignupOtp = "",
+                x2faOtp = "",
+                xBlockedOtpsJson = "[]",
+                xLastFilledSignupOtp = "",
+                xLastFilled2faOtp = "",
+                x2faKey = "",
+                x2faTotpCode = "",
+                xCookies = "",
+                x2faOtpRetryNonce = 0L,
+                statusMessage = if (keepX) "X account done! Restarting cycle..." else "X account done"
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun resetXFlow(context: Context, reason: String): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            val keepX = cur.xAutoEnabled
+            val nextCycle = cur.xCycleId + 1L
+            persistXBlockedOtps(context, "[]")
+            val next = cur.copy(
+                xAutoEnabled = keepX,
+                xPhase = if (keepX) XAutomationPhase.WAIT_MMX_CREDS else XAutomationPhase.IDLE,
+                xCycleId = nextCycle,
+                xUsername = "",
+                xPassword = "",
+                xEmail = "",
+                xSignupOtp = "",
+                x2faOtp = "",
+                xBlockedOtpsJson = "[]",
+                xLastFilledSignupOtp = "",
+                xLastFilled2faOtp = "",
+                x2faKey = "",
+                x2faTotpCode = "",
+                xCookies = "",
+                x2faOtpRetryNonce = 0L,
+                statusMessage = reason
+            )
+            _state.value = next
+            return next
+        }
+    }
+
+    private fun mergeBlockedJson(aJson: String, bJson: String, extraCode: String = ""): String {
+        val set = LinkedHashSet<String>()
+        runCatching {
+            val a = JSONArray(aJson)
+            for (i in 0 until a.length()) {
+                val v = a.optString(i).trim()
+                if (v.length == 6 && v.all { it.isDigit() }) set.add(v)
+            }
+        }
+        runCatching {
+            val b = JSONArray(bJson)
+            for (i in 0 until b.length()) {
+                val v = b.optString(i).trim()
+                if (v.length == 6 && v.all { it.isDigit() }) set.add(v)
+            }
+        }
+        val cleanExtra = extraCode.trim()
+        if (cleanExtra.length == 6 && cleanExtra.all { it.isDigit() }) {
+            set.add(cleanExtra)
+        }
+        return JSONArray(set.toList()).toString()
+    }
+
     private fun persistBlockedOtps(context: Context, blockedJson: String) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_BLOCKED_OTPS, blockedJson)
+            .apply()
+    }
+
+    private fun persistXBlockedOtps(context: Context, blockedJson: String) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_X_BLOCKED_OTPS, blockedJson)
             .apply()
     }
 }

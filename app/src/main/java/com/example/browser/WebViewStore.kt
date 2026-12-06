@@ -80,7 +80,10 @@ data class WebViewCallbacks(
     val onVerifyLocalCaCert: (error: SslError?) -> Boolean = { false },
     val onRequestOtpFromTelegram: () -> Unit = {},
     val onHumanOrErrorDetected: (reason: String) -> Unit = {},
-    val onSignupCompletedCandidate: (browserId: String) -> Unit = {}
+    val onSignupCompletedCandidate: (browserId: String) -> Unit = {},
+    val onRequestXOtpFromTelegram: (isExtra2fa: Boolean) -> Unit = {},
+    val onXCompletedAndSendToTelegram: () -> Unit = {},
+    val onXHumanOrErrorDetected: (reason: String) -> Unit = {}
 )
 
 data class BrowserIdentitySnapshot(
@@ -131,6 +134,10 @@ class WebViewStore(private val appContext: Context) {
 
     private val holders = LinkedHashMap<String, WebViewHolder>()
     private var activeFocusedKey: String = ""
+
+    @Volatile
+    var xAutoEnabled: Boolean = false
+        private set
     private val hostWebViewVersion: String? by lazy {
         runCatching {
             WebViewCompat.getCurrentWebViewPackage(appContext)?.versionName
@@ -266,7 +273,7 @@ class WebViewStore(private val appContext: Context) {
             val desktopChanged = existing.lastDesktopModeEnabled != desktopModeEnabled
             existing.autoSignupEnabled = autoSignupEnabled
             existing.latestCallbacks = callbacks
-            syncAutoBridgeAttachment(existing, autoSignupEnabled)
+            syncAutoBridgeAttachment(existing, autoSignupEnabled || xAutoEnabled)
             applyIdentityAndShield(existing, customUserAgent, identitySeed, privacyShieldEnabled, profileLabel, phoneProfileId, desktopModeEnabled, cameraEnabled)
             if (!existing.clientsAttached) {
                 attachClients(existing.webView, browserId, tabId, privacyShieldEnabled, callbacks)
@@ -279,6 +286,9 @@ class WebViewStore(private val appContext: Context) {
                     InstagramAutoSignupHelper.buildToggleFlagScript(false, desktopModeEnabled)
                 }
                 existing.webView.evaluateJavascript(script, null)
+            }
+            if (xAutoEnabled && XAutoSignupHelper.isXUrl(existing.webView.url)) {
+                existing.webView.evaluateJavascript(XAutoSignupHelper.buildInstallScript(true), null)
             }
             focusWebView(k)
             return existing
@@ -344,7 +354,7 @@ class WebViewStore(private val appContext: Context) {
             this.autoSignupEnabled = autoSignupEnabled
             this.latestCallbacks = callbacks
         }
-        syncAutoBridgeAttachment(holder, autoSignupEnabled)
+        syncAutoBridgeAttachment(holder, autoSignupEnabled || xAutoEnabled)
         applyIdentityAndShield(holder, customUserAgent, identitySeed, privacyShieldEnabled, profileLabel, phoneProfileId, desktopModeEnabled, cameraEnabled)
         attachClients(webView, browserId, tabId, privacyShieldEnabled, callbacks)
         holder.clientsAttached = true
@@ -438,6 +448,168 @@ class WebViewStore(private val appContext: Context) {
             holder.webView.post {
                 holder.latestCallbacks?.onSignupCompletedCandidate?.invoke(holder.browserId)
             }
+        }
+
+        // ==================== xAuto JS Bridge ====================
+
+        @JavascriptInterface
+        fun getXStateJson(): String {
+            return TelegramAutomationBus.snapshot().toJsonString()
+        }
+
+        @JavascriptInterface
+        fun requestXSignupOtp(): Boolean {
+            val st = TelegramAutomationBus.snapshot()
+            if (!st.xAutoEnabled) return false
+            val started = TelegramAutomationBus.requestXSignupOtp(appContext)
+            if (started) {
+                holder.webView.post {
+                    holder.latestCallbacks?.onRequestXOtpFromTelegram?.invoke(false)
+                }
+            }
+            return started
+        }
+
+        @JavascriptInterface
+        fun markXSignupOtpFilled(otp: String) {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+            TelegramAutomationBus.markXSignupOtpFilled(appContext, otp)
+        }
+
+        @JavascriptInterface
+        fun requestX2faOtp(forceRetry: Boolean): Boolean {
+            val st = TelegramAutomationBus.snapshot()
+            if (!st.xAutoEnabled) return false
+            val started = TelegramAutomationBus.requestX2faOtp(appContext, forceRetry)
+            if (started) {
+                holder.webView.post {
+                    holder.latestCallbacks?.onRequestXOtpFromTelegram?.invoke(true)
+                }
+            }
+            return started
+        }
+
+        @JavascriptInterface
+        fun markX2faOtpFilled(otp: String) {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+            TelegramAutomationBus.markX2faOtpFilled(appContext, otp)
+        }
+
+        @JavascriptInterface
+        fun decodeXQrAndGenerateTotp(qrPayload: String): Boolean {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
+            val decodedUri = when {
+                qrPayload.startsWith("data:image", ignoreCase = true) -> {
+                    QrCodeDecoder.decodeFromDataUrl(qrPayload)
+                }
+                qrPayload.startsWith("VIEW_RECT:") -> {
+                    val bmp = captureWebViewRectBitmap(holder.webView, qrPayload.removePrefix("VIEW_RECT:"))
+                    if (bmp != null) {
+                        try {
+                            QrCodeDecoder.decodeBitmap(bmp)
+                        } finally {
+                            bmp.recycle()
+                        }
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            } ?: return false
+
+            val rawSecret = TotpGenerator.extractSecretFromOtpAuthUri(decodedUri)
+                .ifBlank { TotpGenerator.normalizeSecret(decodedUri) }
+            if (rawSecret.length < 8) return false
+
+            val formatted = TotpGenerator.formatForMasterMine(rawSecret)
+            val totp = TotpGenerator.generateTotp(rawSecret)
+            if (totp.length != 6) return false
+
+            TelegramAutomationBus.saveX2faKeyAndTotp(appContext, formatted, totp)
+            return true
+        }
+
+        @JavascriptInterface
+        fun saveManualX2faKeyAndGenerateTotp(rawKey: String): Boolean {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
+            val cleanSecret = TotpGenerator.normalizeSecret(rawKey)
+            if (cleanSecret.length < 8) return false
+            val formatted = TotpGenerator.formatForMasterMine(cleanSecret)
+            val totp = TotpGenerator.generateTotp(cleanSecret)
+            if (totp.length != 6) return false
+            TelegramAutomationBus.saveX2faKeyAndTotp(appContext, formatted, totp)
+            return true
+        }
+
+        @JavascriptInterface
+        fun getFreshXTotpCode(): String {
+            val key = TelegramAutomationBus.snapshot().x2faKey
+            if (key.isBlank()) return ""
+            return TotpGenerator.generateTotp(key)
+        }
+
+        @JavascriptInterface
+        fun onX2faDoneAndCaptureCookies() {
+            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+            holder.webView.post {
+                holder.latestCallbacks?.onXCompletedAndSendToTelegram?.invoke()
+            }
+        }
+        private fun captureWebViewRectBitmap(webView: WebView, rectSpec: String): Bitmap? {
+            val parts = rectSpec.split(',')
+            if (parts.size < 4) return null
+            val cssLeft = parts[0].toFloatOrNull() ?: return null
+            val cssTop = parts[1].toFloatOrNull() ?: return null
+            val cssWidth = parts[2].toFloatOrNull() ?: return null
+            val cssHeight = parts[3].toFloatOrNull() ?: return null
+            val cssInnerWidth = parts.getOrNull(4)?.toFloatOrNull()?.takeIf { it > 0f }
+
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var captured: Bitmap? = null
+            webView.post {
+                try {
+                    val w = webView.width
+                    val h = webView.height
+                    if (w <= 0 || h <= 0) return@post
+                    val scale = if (cssInnerWidth != null) {
+                        w.toFloat() / cssInnerWidth
+                    } else {
+                        @Suppress("DEPRECATION")
+                        webView.scale
+                    }.coerceAtLeast(0.5f)
+                    val x = (cssLeft * scale).toInt().coerceIn(0, (w - 1).coerceAtLeast(0))
+                    val y = (cssTop * scale).toInt().coerceIn(0, (h - 1).coerceAtLeast(0))
+                    val cropW = (cssWidth * scale).toInt().coerceIn(1, w - x)
+                    val cropH = (cssHeight * scale).toInt().coerceIn(1, h - y)
+                    if (cropW < 32 || cropH < 32) return@post
+
+                    val full = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    try {
+                        val c = android.graphics.Canvas(full)
+                        c.drawColor(android.graphics.Color.WHITE)
+                        webView.draw(c)
+                        val pad = 16
+                        val out = Bitmap.createBitmap(cropW + pad * 2, cropH + pad * 2, Bitmap.Config.ARGB_8888)
+                        val oc = android.graphics.Canvas(out)
+                        oc.drawColor(android.graphics.Color.WHITE)
+                        oc.drawBitmap(
+                            full,
+                            android.graphics.Rect(x, y, x + cropW, y + cropH),
+                            android.graphics.Rect(pad, pad, pad + cropW, pad + cropH),
+                            null
+                        )
+                        captured = out
+                    } finally {
+                        full.recycle()
+                    }
+                } catch (_: Throwable) {
+                    captured = null
+                } finally {
+                    latch.countDown()
+                }
+            }
+            runCatching { latch.await(1800L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            return captured
         }
     }
 
@@ -871,7 +1043,7 @@ class WebViewStore(private val appContext: Context) {
             .filter { it.browserId == browserId }
             .forEach { holder ->
                 holder.autoSignupEnabled = enabled
-                syncAutoBridgeAttachment(holder, enabled)
+                syncAutoBridgeAttachment(holder, enabled || xAutoEnabled)
                 val currentUrl = holder.webView.url
                 if (InstagramAutoSignupHelper.isInstagramUrl(currentUrl)) {
                     val isDesktop = holder.lastDesktopModeEnabled == true
@@ -885,12 +1057,40 @@ class WebViewStore(private val appContext: Context) {
             }
     }
 
+    fun updateXAutoForAll(enabled: Boolean) {
+        xAutoEnabled = enabled
+        holders.values.forEach { holder ->
+            syncAutoBridgeAttachment(holder, holder.autoSignupEnabled || enabled)
+            if (XAutoSignupHelper.isXUrl(holder.webView.url)) {
+                val script = if (enabled) {
+                    XAutoSignupHelper.buildInstallScript(true)
+                } else {
+                    XAutoSignupHelper.buildToggleFlagScript(false)
+                }
+                holder.webView.post {
+                    holder.webView.evaluateJavascript(script, null)
+                }
+            }
+        }
+    }
+
     fun triggerAutoStep(browserId: String, tabId: String) {
         val holder = holders[key(browserId, tabId)] ?: return
         if (!holder.autoSignupEnabled) return
         holder.webView.post {
             holder.webView.evaluateJavascript(
                 "if (typeof window.__blastRunAutoStep === 'function') { window.__blastRunAutoStep(); }",
+                null
+            )
+        }
+    }
+
+    fun triggerXAutoStep(browserId: String, tabId: String) {
+        val holder = holders[key(browserId, tabId)] ?: return
+        if (!xAutoEnabled) return
+        holder.webView.post {
+            holder.webView.evaluateJavascript(
+                "if (typeof window.__blastXRunAutoStep === 'function') { window.__blastXRunAutoStep(); }",
                 null
             )
         }
@@ -939,7 +1139,7 @@ class WebViewStore(private val appContext: Context) {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url.orEmpty()
                 val holder = holders[key(browserId, tabId)]
-                if (holder?.autoSignupEnabled == true) {
+                if (holder?.autoSignupEnabled == true || xAutoEnabled) {
                     getCookieManagerForBrowser(browserId).flush()
                 }
                 if (view != null && holder?.lastDesktopModeEnabled == true) {
@@ -961,6 +1161,9 @@ class WebViewStore(private val appContext: Context) {
                         InstagramAutoSignupHelper.buildInstallScript(true, holder.lastDesktopModeEnabled == true),
                         null
                     )
+                }
+                if (view != null && xAutoEnabled && XAutoSignupHelper.isXUrl(safeUrl)) {
+                    view.evaluateJavascript(XAutoSignupHelper.buildInstallScript(true), null)
                 }
                 callbacks.onPageFinished(
                     tabId,
@@ -984,6 +1187,9 @@ class WebViewStore(private val appContext: Context) {
                         InstagramAutoSignupHelper.buildInstallScript(true, holder.lastDesktopModeEnabled == true),
                         null
                     )
+                }
+                if (view != null && xAutoEnabled && XAutoSignupHelper.isXUrl(safeUrl)) {
+                    view.evaluateJavascript(XAutoSignupHelper.buildInstallScript(true), null)
                 }
                 callbacks.onUrlChanged(
                     tabId,
@@ -1405,6 +1611,29 @@ class WebViewStore(private val appContext: Context) {
             val cm = getCookieManagerForBrowser(browserId)
             cm.flush()
             cm.getCookie(url).orEmpty()
+        }.getOrDefault("")
+    }
+
+    suspend fun readXCookies(browserId: String): String = withContext(Dispatchers.Main) {
+        runCatching {
+            val cm = getCookieManagerForBrowser(browserId)
+            cm.flush()
+            val merged = LinkedHashMap<String, String>()
+            listOf("https://x.com/", "https://twitter.com/", "https://api.x.com/").forEach { domain ->
+                val raw = cm.getCookie(domain).orEmpty()
+                raw.split(';').forEach { part ->
+                    val trimmed = part.trim()
+                    val eqIdx = trimmed.indexOf('=')
+                    if (eqIdx > 0) {
+                        val name = trimmed.substring(0, eqIdx).trim()
+                        val value = trimmed.substring(eqIdx + 1).trim()
+                        if (name.isNotBlank()) {
+                            merged[name] = value
+                        }
+                    }
+                }
+            }
+            merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
         }.getOrDefault("")
     }
 

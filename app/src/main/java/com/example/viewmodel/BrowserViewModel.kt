@@ -31,6 +31,7 @@ import com.example.browser.ProxyParser
 import com.example.browser.RequestSanitizerProfile
 import com.example.browser.SecureProxyStore
 import com.example.browser.TelegramAutomationBus
+import com.example.browser.TotpGenerator
 import com.example.browser.TunnelProtocol
 import com.example.browser.TunnelState
 import com.example.browser.UpstreamRoutingMode
@@ -39,6 +40,7 @@ import com.example.browser.UserAgentProvider
 import com.example.browser.UtlsEngineManager
 import com.example.browser.UtlsEngineState
 import com.example.browser.WebViewStore
+import com.example.browser.XAutomationPhase
 import com.example.data.db.AppDatabase
 import com.example.data.db.BrowserRepository
 import com.example.data.model.AppSettings
@@ -62,6 +64,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -155,13 +158,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _events = MutableSharedFlow<BrowserActionEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<BrowserActionEvent> = _events.asSharedFlow()
 
+    val xAutoEnabled: StateFlow<Boolean> = TelegramAutomationBus.state
+        .map { it.xAutoEnabled }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = TelegramAutomationBus.snapshot().xAutoEnabled
+        )
+
     private var hasAppliedDefaultOpen = false
     private var pendingAutomationUrl: String? = null
     private var isFinishingChainStep = false
+    private var isFinishingXChainStep = false
     private var pendingAutoEnableUtlsAfterCa = false
     private var lastPreparedCycleId = -1L
     private var lastHandledSignupCycleId = -1L
     private var lastHandledOtpCycleKey = ""
+    private var lastPreparedXCycleId = -1L
+    private var lastHandledXSignupOtpKey = ""
+    private var lastHandledX2faOtpKey = ""
     private val routingMutex = Mutex()
     private val geoSyncJobs = ConcurrentHashMap<String, Job>()
     private val recentPickedPresetIds = ArrayDeque<String>()
@@ -169,6 +184,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         TelegramAutomationBus.ensureInitialized(application)
+        webViewStore.updateXAutoForAll(TelegramAutomationBus.snapshot().xAutoEnabled)
         loadSavedSessions()
         observeTelegramAutomationBus()
     }
@@ -176,6 +192,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun observeTelegramAutomationBus() {
         viewModelScope.launch {
             TelegramAutomationBus.state.collect { st ->
+                if (st.xAutoEnabled) {
+                    when (st.xPhase) {
+                        XAutomationPhase.X_SIGNUP -> {
+                            if (st.xEmail.isNotBlank() && st.xCycleId > 0L && st.xCycleId != lastPreparedXCycleId) {
+                                lastPreparedXCycleId = st.xCycleId
+                                openNewMobileBrowserForX("https://x.com/login")
+                            }
+                        }
+                        XAutomationPhase.X_SIGNUP_OTP_READY -> {
+                            val key = "${st.xCycleId}:${st.xSignupOtp}"
+                            if (st.xSignupOtp.length == 6 && key != lastHandledXSignupOtpKey) {
+                                lastHandledXSignupOtpKey = key
+                                notifyXAutoStep()
+                            }
+                        }
+                        XAutomationPhase.X_2FA_OTP_READY -> {
+                            val key = "${st.xCycleId}:${st.x2faOtpRetryNonce}:${st.x2faOtp}"
+                            if (st.x2faOtp.length == 6 && key != lastHandledX2faOtpKey) {
+                                lastHandledX2faOtpKey = key
+                                notifyXAutoStep()
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+
                 if (!st.autoEnabled) return@collect
                 when (st.phase) {
                     AutomationPhase.RUNNING_TASKL1,
@@ -1338,6 +1380,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun toggleAutoSignup() {
         val browser = currentBrowser() ?: return
         val next = !browser.autoEnabled
+        if (next && TelegramAutomationBus.snapshot().xAutoEnabled) {
+            lastPreparedXCycleId = -1L
+            lastHandledXSignupOtpKey = ""
+            lastHandledX2faOtpKey = ""
+            isFinishingXChainStep = false
+            webViewStore.updateXAutoForAll(false)
+        }
         if (!next) {
             lastPreparedCycleId = -1L
             lastHandledSignupCycleId = -1L
@@ -1354,6 +1403,115 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (next) "${browser.name}: Auto ON" else "${browser.name}: Auto OFF"
             )
         )
+    }
+
+    fun toggleXAuto() {
+        val next = !TelegramAutomationBus.snapshot().xAutoEnabled
+        if (next) {
+            lastPreparedXCycleId = -1L
+            lastHandledXSignupOtpKey = ""
+            lastHandledX2faOtpKey = ""
+            isFinishingXChainStep = false
+
+            // Disable per-browser IG Auto so IG and xAuto flows never collide
+            val activeIgBrowsers = _browserSessions.value.filter { it.autoEnabled }
+            activeIgBrowsers.forEach { b ->
+                updateBrowserInState(b.id) { it.copy(autoEnabled = false) }
+                webViewStore.updateAutoSignupForBrowser(b.id, false)
+            }
+            if (activeIgBrowsers.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    activeIgBrowsers.forEach { b -> repository.setBrowserAuto(b.id, false) }
+                }
+            }
+
+            TelegramAutomationBus.setXAutoEnabled(getApplication(), true)
+            webViewStore.updateXAutoForAll(true)
+            _events.tryEmit(BrowserActionEvent.OpenTelegramVault("", popupMode = true))
+            _events.tryEmit(BrowserActionEvent.Message("xAuto ON — Opening Telegram floating window"))
+        } else {
+            lastPreparedXCycleId = -1L
+            lastHandledXSignupOtpKey = ""
+            lastHandledX2faOtpKey = ""
+            isFinishingXChainStep = false
+            TelegramAutomationBus.setXAutoEnabled(getApplication(), false)
+            webViewStore.updateXAutoForAll(false)
+            _events.tryEmit(BrowserActionEvent.Message("xAuto OFF"))
+        }
+    }
+
+    private fun openNewMobileBrowserForX(url: String) {
+        if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+        val mobilePhones = PhoneCatalog.profiles.filter {
+            !it.osFamily.isDesktop &&
+                it.osFamily != com.example.data.model.PhoneOsFamily.ANDROID_4_4 &&
+                it.osFamily != com.example.data.model.PhoneOsFamily.IOS_LEGACY
+        }.ifEmpty {
+            PhoneCatalog.profiles.filter { !it.osFamily.isDesktop }
+        }
+        val chosenPhone = mobilePhones.random()
+        val compatiblePresets = BrowserCatalog.supportedPresetsForPhone(chosenPhone)
+        val chosenPreset = compatiblePresets.filter {
+            it.platform == BrowserPlatform.ANDROID && !it.engineLabel.equals("Gecko", ignoreCase = true)
+        }.ifEmpty { compatiblePresets }.randomOrNull() ?: pickNextDifferentBrowserPreset()
+
+        isFinishingXChainStep = false
+        addBrowser("", chosenPreset, chosenPhone)
+        webViewStore.updateXAutoForAll(true)
+        navigateToUrl(url)
+    }
+
+    fun notifyXAutoStep() {
+        val browser = currentBrowser() ?: return
+        if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+        val tab = browser.activeTab ?: return
+        webViewStore.triggerXAutoStep(browser.id, tab.id)
+    }
+
+    fun requestXOtpFromBridge(isExtra2fa: Boolean) {
+        if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+        if (!TelegramAutomationBus.isTelegramOpen()) {
+            _events.tryEmit(BrowserActionEvent.OpenTelegramVault("#@Taskl1_bot", popupMode = true))
+        }
+    }
+
+    fun onXCompletedAndSendToTelegram() {
+        val browser = currentBrowser() ?: return
+        if (!TelegramAutomationBus.snapshot().xAutoEnabled || isFinishingXChainStep) return
+        isFinishingXChainStep = true
+        viewModelScope.launch {
+            runCatching {
+                var cookies = ""
+                repeat(8) {
+                    cookies = webViewStore.readXCookies(browser.id)
+                    if (cookies.contains("auth_token=") || cookies.contains("ct0=")) {
+                        return@repeat
+                    }
+                    kotlinx.coroutines.delay(400L)
+                }
+                if (cookies.isBlank()) {
+                    cookies = webViewStore.readXCookies(browser.id)
+                }
+                val rawKey = TelegramAutomationBus.snapshot().x2faKey
+                val formattedKey = if (rawKey.isNotBlank()) {
+                    TotpGenerator.formatForMasterMine(rawKey).ifBlank { rawKey }
+                } else {
+                    ""
+                }
+                if (formattedKey.isBlank() || cookies.isBlank()) {
+                    _events.tryEmit(
+                        BrowserActionEvent.Message("Could not capture X cookies or 2FA key", isError = true)
+                    )
+                    return@runCatching
+                }
+                TelegramAutomationBus.saveXCompletedData(getApplication(), formattedKey, cookies)
+                _events.tryEmit(BrowserActionEvent.Message("X 2FA key & cookies captured — sending to Master Mine"))
+                if (!TelegramAutomationBus.isTelegramOpen()) {
+                    _events.tryEmit(BrowserActionEvent.OpenTelegramVault("", popupMode = true))
+                }
+            }
+            isFinishingXChainStep = false
+        }
     }
 
     fun openAutomationSignupUrl(url: String) {
