@@ -499,6 +499,7 @@ class WebViewStore(private val appContext: Context) {
         fun decodeXQrAndGenerateTotp(qrPayload: String): Boolean {
             if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
             val decodedUri = when {
+                qrPayload.startsWith("otpauth://", ignoreCase = true) -> qrPayload
                 qrPayload.startsWith("data:image", ignoreCase = true) -> {
                     QrCodeDecoder.decodeFromDataUrl(qrPayload)
                 }

@@ -67,12 +67,15 @@ object XAutoSignupHelper {
                 let loginVerificationNavAt = 0;
                 let authAppClickedAt = 0;
                 let sendCodeClickedAt = 0;
+                let getStartedClickedAt = 0;
                 let twoFaOtpReqAt = 0;
                 let twoFaOtpFilledAt = 0;
                 let twoFaLastErrorText = '';
+                let qrScreenSeenAt = 0;
                 let qrCaptureAttemptAt = 0;
                 let qrNextClickedAt = 0;
                 let cantScanClickedAt = 0;
+                let backToLinkClickedAt = 0;
                 let totpSubmittedAt = 0;
                 let doneClickedAt = 0;
                 let completedReported = false;
@@ -96,12 +99,15 @@ object XAutoSignupHelper {
                   loginVerificationNavAt = 0;
                   authAppClickedAt = 0;
                   sendCodeClickedAt = 0;
+                  getStartedClickedAt = 0;
                   twoFaOtpReqAt = 0;
                   twoFaOtpFilledAt = 0;
                   twoFaLastErrorText = '';
+                  qrScreenSeenAt = 0;
                   qrCaptureAttemptAt = 0;
                   qrNextClickedAt = 0;
                   cantScanClickedAt = 0;
+                  backToLinkClickedAt = 0;
                   totpSubmittedAt = 0;
                   doneClickedAt = 0;
                   completedReported = false;
@@ -286,49 +292,124 @@ object XAutoSignupHelper {
 
                 function extractQrPayloadFromDom() {
                   try {
-                    const canvases = [...document.querySelectorAll('canvas')].filter(isVisible);
+                    const otpLink = document.querySelector('a[href^="otpauth://"]');
+                    if (otpLink && otpLink.getAttribute('href')) {
+                      return otpLink.getAttribute('href');
+                    }
+                    const html = document.body ? (document.body.innerHTML || '') : '';
+                    const otpUriMatch = html.match(/otpauth:\/\/[^"'<\s]+/i);
+                    if (otpUriMatch) {
+                      return otpUriMatch[0].replace(/&amp;/gi, '&');
+                    }
+
+                    const byAreaDesc = (a, b) => {
+                      const ra = a.getBoundingClientRect();
+                      const rb = b.getBoundingClientRect();
+                      return (rb.width * rb.height) - (ra.width * ra.height);
+                    };
+
+                    const canvases = [...document.querySelectorAll('canvas')]
+                      .filter(c => {
+                        if (!isVisible(c)) return false;
+                        const r = c.getBoundingClientRect();
+                        return r.width >= 60 && r.height >= 60 && Math.abs(r.width - r.height) < 40;
+                      })
+                      .sort(byAreaDesc);
                     for (const c of canvases) {
+                      try { c.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) {}
                       const r = c.getBoundingClientRect();
-                      if (r.width >= 60 && r.height >= 60 && Math.abs(r.width - r.height) < 40) {
-                        try {
-                          const url = c.toDataURL('image/png');
-                          if (url && url.startsWith('data:image')) return url;
-                        } catch (_) {}
-                        const iw = window.innerWidth || document.documentElement.clientWidth || 390;
-                        return 'VIEW_RECT:' + [r.left, r.top, r.width, r.height, iw].join(',');
-                      }
+                      try {
+                        const tmp = document.createElement('canvas');
+                        tmp.width = c.width || Math.round(r.width * (window.devicePixelRatio || 1));
+                        tmp.height = c.height || Math.round(r.height * (window.devicePixelRatio || 1));
+                        const ctx = tmp.getContext('2d');
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, tmp.width, tmp.height);
+                        ctx.drawImage(c, 0, 0, tmp.width, tmp.height);
+                        const url = tmp.toDataURL('image/png');
+                        if (url && url.startsWith('data:image')) return url;
+                      } catch (_) {}
+                      const iw = window.innerWidth || document.documentElement.clientWidth || 390;
+                      return 'VIEW_RECT:' + [r.left, r.top, r.width, r.height, iw].join(',');
                     }
 
-                    const imgs = [...document.querySelectorAll('img')].filter(isVisible);
+                    const imgs = [...document.querySelectorAll('img')]
+                      .filter(img => {
+                        if (!isVisible(img) || !img.complete || img.naturalWidth <= 0) return false;
+                        const r = img.getBoundingClientRect();
+                        return r.width >= 60 && r.height >= 60 && Math.abs(r.width - r.height) < 40;
+                      })
+                      .sort(byAreaDesc);
                     for (const img of imgs) {
+                      try { img.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) {}
                       const r = img.getBoundingClientRect();
-                      if (r.width >= 60 && r.height >= 60 && Math.abs(r.width - r.height) < 40) {
-                        const src = img.getAttribute('src') || '';
-                        if (src.startsWith('data:image')) {
-                          return src;
-                        }
-                        try {
-                          const tmp = document.createElement('canvas');
-                          tmp.width = img.naturalWidth || Math.round(r.width * (window.devicePixelRatio || 1));
-                          tmp.height = img.naturalHeight || Math.round(r.height * (window.devicePixelRatio || 1));
-                          const ctx = tmp.getContext('2d');
-                          ctx.fillStyle = '#FFFFFF';
-                          ctx.fillRect(0, 0, tmp.width, tmp.height);
-                          ctx.drawImage(img, 0, 0, tmp.width, tmp.height);
-                          const dataUrl = tmp.toDataURL('image/png');
-                          if (dataUrl && dataUrl.startsWith('data:image')) return dataUrl;
-                        } catch (_) {}
-                        const iw = window.innerWidth || document.documentElement.clientWidth || 390;
-                        return 'VIEW_RECT:' + [r.left, r.top, r.width, r.height, iw].join(',');
+                      const src = img.getAttribute('src') || '';
+                      if (/^data:image\/(png|jpeg|jpg|webp|gif)/i.test(src)) {
+                        return src;
                       }
+                      try {
+                        const tmp = document.createElement('canvas');
+                        tmp.width = img.naturalWidth || Math.round(r.width * (window.devicePixelRatio || 1));
+                        tmp.height = img.naturalHeight || Math.round(r.height * (window.devicePixelRatio || 1));
+                        const ctx = tmp.getContext('2d');
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, tmp.width, tmp.height);
+                        ctx.drawImage(img, 0, 0, tmp.width, tmp.height);
+                        const dataUrl = tmp.toDataURL('image/png');
+                        if (dataUrl && dataUrl.startsWith('data:image')) return dataUrl;
+                      } catch (_) {}
+                      const iw = window.innerWidth || document.documentElement.clientWidth || 390;
+                      return 'VIEW_RECT:' + [r.left, r.top, r.width, r.height, iw].join(',');
                     }
 
-                    const svgs = [...document.querySelectorAll('svg')].filter(isVisible);
+                    const svgs = [...document.querySelectorAll('svg')]
+                      .filter(svg => {
+                        if (!isVisible(svg)) return false;
+                        const r = svg.getBoundingClientRect();
+                        return r.width >= 75 && r.height >= 75 && Math.abs(r.width - r.height) < 35;
+                      })
+                      .sort(byAreaDesc);
                     for (const svg of svgs) {
+                      try { svg.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) {}
                       const r = svg.getBoundingClientRect();
-                      if (r.width >= 75 && r.height >= 75 && Math.abs(r.width - r.height) < 35) {
-                        const iw = window.innerWidth || document.documentElement.clientWidth || 390;
-                        return 'VIEW_RECT:' + [r.left, r.top, r.width, r.height, iw].join(',');
+                      const iw = window.innerWidth || document.documentElement.clientWidth || 390;
+                      return 'VIEW_RECT:' + [r.left, r.top, r.width, r.height, iw].join(',');
+                    }
+                  } catch (_) {}
+                  return '';
+                }
+
+                function extractManual2faKeyFromPage(bodyText, lowText) {
+                  try {
+                    const otpMatch = bodyText.match(/otpauth:\/\/[^\s]+/i);
+                    if (otpMatch) return otpMatch[0];
+
+                    const inpVals = visibleInputs().map(i => (i.value || '').trim()).filter(Boolean);
+                    const codeTexts = [...document.querySelectorAll('code, pre, [dir="ltr"]')]
+                      .filter(isVisible)
+                      .map(el => (el.innerText || el.textContent || '').trim())
+                      .filter(t => t.length >= 16 && t.length <= 64);
+
+                    for (const cand of [...inpVals, ...codeTexts]) {
+                      const clean = cand.replace(/[\s-]+/g, '').toUpperCase();
+                      if (/^[A-Z2-7]{16,64}$/.test(clean)) return cand;
+                    }
+
+                    const upperMatch = bodyText.match(/\b([A-Z2-7]{4}(?:[\s-]+[A-Z2-7]{4}){3,7}|[A-Z2-7]{16,32})\b/);
+                    if (upperMatch) return upperMatch[1];
+
+                    const inManualContext = cantScanClickedAt > 0 ||
+                      lowText.includes('enter this key') ||
+                      lowText.includes('secret key') ||
+                      lowText.includes('manual');
+                    if (inManualContext) {
+                      const lowerGrouped = bodyText.matchAll(/\b([A-Za-z2-7]{4}(?:[\s-]+[A-Za-z2-7]{4}){3,7}|[A-Za-z2-7]{16,32})\b/g);
+                      for (const m of lowerGrouped) {
+                        const raw = m[1];
+                        const clean = raw.replace(/[\s-]+/g, '');
+                        if (/[2-7]/.test(clean) || /^[A-Z2-7]+$/.test(clean)) {
+                          return raw;
+                        }
                       }
                     }
                   } catch (_) {}
@@ -363,6 +444,10 @@ object XAutoSignupHelper {
                       href.includes('enrollment') ||
                       lowText.includes("verify it's you") ||
                       lowText.includes('verify it’s you') ||
+                      lowText.includes('protect your account') ||
+                      lowText.includes('just two steps') ||
+                      lowText.includes('enter the confirmation code') ||
+                      lowText.includes('generates a confirmation code') ||
                       lowText.includes('link the app to your x account') ||
                       lowText.includes('two-factor authentication');
 
@@ -388,13 +473,76 @@ object XAutoSignupHelper {
                         }
                       }
 
-                      // 1b. QR code or Manual Key screen ("Link the app to your X account" / "Can't scan the QR code?" / "Enter this key")
-                      const isQrOrManualKeyScreen =
-                        lowText.includes('link the app') ||
+                      // 1b. Intro screen: "Protect your account in just two steps" -> click "Get started"
+                      if (!isLoginVerificationUrl && (lowText.includes('protect your account') || lowText.includes('just two steps'))) {
+                        const getStartedBtn = findClickableByRegex(/^get\s*started$/i);
+                        if (getStartedBtn && now - getStartedClickedAt > 1800) {
+                          getStartedClickedAt = now;
+                          dispatchFullTap(getStartedBtn);
+                        }
+                        return;
+                      }
+
+                      // 1c. TOTP 6-digit confirmation screen ("Enter the confirmation code")
+                      // NOTE: Must be checked BEFORE QR screen because its copy mentions "go back to link the app to your X account"!
+                      const isTotpConfirmScreen = !isLoginVerificationUrl && (
+                        lowText.includes('enter the confirmation code') ||
+                        lowText.includes('generates a confirmation code')
+                      );
+                      if (isTotpConfirmScreen) {
+                        if (st.x2faKey) {
+                          const codeInput = findInputMatching((ctx, inp) =>
+                            inp.type === 'text' || inp.type === 'tel' || inp.type === 'number' || !inp.type || ctx.includes('code')
+                          ) || visibleInputs()[0] || null;
+                          if (codeInput) {
+                            const curVal = (codeInput.value || '').trim();
+                            const totpErr = /(?:incorrect|wrong|invalid|expired|didn'?t match|doesn'?t match|try again|failed)/i.test(bodyText);
+                            const freshTotp = (window.BlastAutoBridge && typeof window.BlastAutoBridge.getFreshXTotpCode === 'function')
+                              ? window.BlastAutoBridge.getFreshXTotpCode()
+                              : '';
+                            const needsFill = !/^[0-9]{6}$/.test(curVal) ||
+                              (now - totpSubmittedAt > 30000) ||
+                              (totpErr && now - totpSubmittedAt > 3500) ||
+                              (/^[0-9]{6}$/.test(freshTotp) && curVal !== freshTotp && now - totpSubmittedAt > 4500);
+                            if (needsFill && now - totpSubmittedAt > 2200) {
+                              if (/^[0-9]{6}$/.test(freshTotp)) {
+                                totpSubmittedAt = now;
+                                setReactValue(codeInput, freshTotp);
+                                setTimeout(() => {
+                                  const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$/i);
+                                  if (confirmBtn) dispatchFullTap(confirmBtn);
+                                }, 450);
+                              }
+                              return;
+                            }
+                            const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$/i);
+                            if (confirmBtn && /^[0-9]{6}$/.test(curVal) && now - totpSubmittedAt > 1400) {
+                              totpSubmittedAt = now;
+                              dispatchFullTap(confirmBtn);
+                            }
+                          }
+                          return;
+                        }
+                        // Landed on confirmation code screen without captured 2FA key -> go back to "link the app to your X account"
+                        const linkAppBackBtn = findClickableByRegex(/link the app/i);
+                        if (linkAppBackBtn && now - backToLinkClickedAt > 3000) {
+                          backToLinkClickedAt = now;
+                          dispatchFullTap(linkAppBackBtn);
+                        }
+                        return;
+                      }
+
+                      // 1d. QR code or Manual Key screen ("Link the app to your X account" / "Can't scan the QR code?" / "Enter this key")
+                      const isQrOrManualKeyScreen = !isTotpConfirmScreen && (
+                        (lowText.includes('link the app') && !lowText.includes('go back to link the app')) ||
+                        lowText.includes('scan this qr') ||
                         lowText.includes('scan the qr') ||
                         lowText.includes('enter this key') ||
                         lowText.includes('secret key') ||
-                        (!isLoginVerificationUrl && cantScanClickedAt > 0 && !st.x2faKey);
+                        lowText.includes("can't scan") ||
+                        lowText.includes('can’t scan') ||
+                        (!isLoginVerificationUrl && cantScanClickedAt > 0 && !st.x2faKey)
+                      );
                       if (isQrOrManualKeyScreen) {
                         if (st.x2faKey) {
                           const nextBtn = findClickableByRegex(/^next$|^continue$/i);
@@ -404,64 +552,36 @@ object XAutoSignupHelper {
                           }
                           return;
                         }
-                        if (now - qrCaptureAttemptAt > 1200) {
+                        if (!qrScreenSeenAt) qrScreenSeenAt = now;
+                        if (now - qrCaptureAttemptAt > 1100) {
                           qrCaptureAttemptAt = now;
                           const qrPayload = extractQrPayloadFromDom();
                           if (qrPayload && window.BlastAutoBridge && typeof window.BlastAutoBridge.decodeXQrAndGenerateTotp === 'function') {
                             const ok = window.BlastAutoBridge.decodeXQrAndGenerateTotp(qrPayload);
                             if (ok) {
-                              setTimeout(() => { window.__blastXRunAutoStep(); }, 350);
+                              setTimeout(() => { window.__blastXRunAutoStep(); }, 300);
                               return;
                             }
                           }
-                          // Manual key fallback if visible or via "Can't scan the QR code?"
-                          const b32Match = bodyText.match(/\b([A-Z2-7]{4}(?:\s+[A-Z2-7]{4}){3,7}|[A-Z2-7]{16,32})\b/);
-                          if (b32Match && window.BlastAutoBridge && typeof window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp === 'function') {
-                            if (window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(b32Match[1])) {
-                              setTimeout(() => { window.__blastXRunAutoStep(); }, 350);
+                          const manualKey = extractManual2faKeyFromPage(bodyText, lowText);
+                          if (manualKey && window.BlastAutoBridge && typeof window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp === 'function') {
+                            if (window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(manualKey)) {
+                              setTimeout(() => { window.__blastXRunAutoStep(); }, 300);
                               return;
                             }
                           }
-                          const cantScanBtn = findClickableByRegex(/can['’]?t scan|enter key/i);
-                          if (cantScanBtn && now - cantScanClickedAt > 2500) {
-                            cantScanClickedAt = now;
-                            dispatchFullTap(cantScanBtn);
+                          if (now - qrScreenSeenAt >= 1300) {
+                            const cantScanBtn = findClickableByRegex(/can['’]?t scan|enter key/i);
+                            if (cantScanBtn && now - cantScanClickedAt > 2500) {
+                              cantScanClickedAt = now;
+                              dispatchFullTap(cantScanBtn);
+                            }
                           }
                         }
                         return;
                       }
 
-                      // 1c. TOTP 6-digit confirmation screen (after x2faKey captured)
-                      if (st.x2faKey && !isLoginVerificationUrl) {
-                        const codeInput = findInputMatching((ctx, inp) =>
-                          inp.type === 'text' || inp.type === 'tel' || inp.type === 'number' || ctx.includes('code')
-                        );
-                        if (codeInput) {
-                          const curVal = (codeInput.value || '').trim();
-                          if ((!/^[0-9]{6}$/.test(curVal) || now - totpSubmittedAt > 30000) && now - totpSubmittedAt > 2500) {
-                            const freshTotp = (window.BlastAutoBridge && typeof window.BlastAutoBridge.getFreshXTotpCode === 'function')
-                              ? window.BlastAutoBridge.getFreshXTotpCode()
-                              : '';
-                            if (/^[0-9]{6}$/.test(freshTotp)) {
-                              totpSubmittedAt = now;
-                              setReactValue(codeInput, freshTotp);
-                              setTimeout(() => {
-                                const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$/i);
-                                if (confirmBtn) dispatchFullTap(confirmBtn);
-                              }, 450);
-                            }
-                            return;
-                          }
-                          const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$/i);
-                          if (confirmBtn && /^[0-9]{6}$/.test(curVal) && now - totpSubmittedAt > 1200) {
-                            totpSubmittedAt = now;
-                            dispatchFullTap(confirmBtn);
-                          }
-                          return;
-                        }
-                      }
-
-                      // 1d. "Verify it's you" -> click "Send code"
+                      // 1e. "Verify it's you" -> click "Send code"
                       if (lowText.includes("verify it's you") || lowText.includes("verify it’s you")) {
                         const sendCodeBtn = findClickableByRegex(/^send\s*code$/i);
                         if (sendCodeBtn && now - sendCodeClickedAt > 2500) {
@@ -471,8 +591,8 @@ object XAutoSignupHelper {
                         return;
                       }
 
-                      // 1e. 2FA Email OTP input (before QR / x2faKey)
-                      if (!isLoginVerificationUrl && !st.x2faKey) {
+                      // 1f. 2FA Email OTP input (before QR / x2faKey, and never on confirmation/QR screen)
+                      if (!isLoginVerificationUrl && !st.x2faKey && !isTotpConfirmScreen && !isQrOrManualKeyScreen) {
                         const otpInput = findInputMatching((ctx, inp) =>
                           ctx.includes('code') || ctx.includes('otp') || inp.type === 'tel' || inp.type === 'number' || inp.type === 'text'
                         );

@@ -69,6 +69,73 @@ class XAutoTotpAndBridgeTest {
     }
 
     @Test
+    fun qrCodeDecoder_decodesTransparentBackgroundAndBorderSpeck() {
+        val uri = "otpauth://totp/X?secret=ZCWWLZSINJNNAUQ3"
+        val matrix = encodeVersion3Mask0ByteQr(uri, computeRealRs = true)
+        val n = matrix.size // 29
+        val scale = 5
+        val quiet = 16
+        val imgSize = n * scale + quiet * 2
+        // Transparent background (ARGB = 0x00000000)
+        val pixels = IntArray(imgSize * imgSize) { 0x00000000 }
+
+        for (r in 0 until n) {
+            for (c in 0 until n) {
+                if (matrix[r][c]) {
+                    val py0 = quiet + r * scale
+                    val px0 = quiet + c * scale
+                    for (dy in 0 until scale) {
+                        val rowOff = (py0 + dy) * imgSize
+                        for (dx in 0 until scale) {
+                            pixels[rowOff + px0 + dx] = 0xFF101010.toInt()
+                        }
+                    }
+                }
+            }
+        }
+        val decodedNoSpeck = QrCodeDecoder.decodeArgbPixels(pixels, imgSize, imgSize)
+        assertEquals("transparent-no-speck failed", uri, decodedNoSpeck)
+
+        // Add an isolated dark border speck in the quiet zone to verify finder-guided grid alignment
+        pixels[2 * imgSize + 2] = 0xFF000000.toInt()
+
+        val decoded = QrCodeDecoder.decodeArgbPixels(pixels, imgSize, imgSize)
+        assertEquals("transparent-with-speck failed", uri, decoded)
+    }
+
+    @Test
+    fun qrCodeDecoder_recoversDamagedModulesViaReedSolomon() {
+        val uri = "otpauth://totp/X?secret=ZCWWLZSINJNNAUQ3"
+        val matrix = encodeVersion3Mask0ByteQr(uri, computeRealRs = true)
+        val n = matrix.size
+        // Corrupt several modules in the middle data area (simulating overlay/anti-aliasing damage)
+        for (r in 14..18) {
+            for (c in 14..15) {
+                matrix[r][c] = !matrix[r][c]
+            }
+        }
+        val scale = 4
+        val quiet = 12
+        val imgSize = n * scale + quiet * 2
+        val pixels = IntArray(imgSize * imgSize) { 0xFFFFFFFF.toInt() }
+        for (r in 0 until n) {
+            for (c in 0 until n) {
+                val color = if (matrix[r][c]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+                val py0 = quiet + r * scale
+                val px0 = quiet + c * scale
+                for (dy in 0 until scale) {
+                    val rowOff = (py0 + dy) * imgSize
+                    for (dx in 0 until scale) {
+                        pixels[rowOff + px0 + dx] = color
+                    }
+                }
+            }
+        }
+        val decoded = QrCodeDecoder.decodeArgbPixels(pixels, imgSize, imgSize)
+        assertEquals(uri, decoded)
+    }
+
+    @Test
     fun qrCodeDecoder_returnsNullOnBlankOrInvalidPixels() {
         val white = IntArray(100 * 100) { 0xFFFFFFFF.toInt() }
         assertNull(QrCodeDecoder.decodeArgbPixels(white, 100, 100))
@@ -85,6 +152,11 @@ class XAutoTotpAndBridgeTest {
         assertTrue(js.contains("onX2faDoneAndCaptureCookies"))
         assertTrue(js.contains("getFreshXTotpCode"))
         assertTrue(js.contains("stillOnOnboardingPrompt"))
+        assertTrue(js.contains("protect your account"))
+        assertTrue(js.contains("get\\s*started"))
+        assertTrue(js.contains("isTotpConfirmScreen"))
+        assertTrue(js.contains("go back to link the app"))
+        assertTrue(js.contains("extractManual2faKeyFromPage"))
 
         val tgJs = com.example.browser.TelegramAutomationScript.buildInstallScript("{}")
         assertTrue(tgJs.contains("Master_MIne_Income_1BOT"))
@@ -92,7 +164,7 @@ class XAutoTotpAndBridgeTest {
         assertTrue(tgJs.contains("getActiveChatContainer"))
     }
 
-    private fun encodeVersion3Mask0ByteQr(text: String): Array<BooleanArray> {
+    private fun encodeVersion3Mask0ByteQr(text: String, computeRealRs: Boolean = false): Array<BooleanArray> {
         val version = 3
         val n = 17 + 4 * version // 29
         val matrix = Array(n) { BooleanArray(n) }
@@ -116,8 +188,8 @@ class XAutoTotpAndBridgeTest {
         placeFinder(0, n - 7)
         placeFinder(n - 7, 0)
 
-        // Timing patterns
-        for (i in 0 until n) {
+        // Timing patterns (strictly between finder separators: 8..n-9)
+        for (i in 8 until n - 8) {
             isFunc[6][i] = true
             isFunc[i][6] = true
             matrix[6][i] = (i % 2 == 0)
@@ -186,12 +258,15 @@ class XAutoTotpAndBridgeTest {
             p++
         }
 
-        // Convert data + 26 dummy EC bytes into bitstream for zigzag placement
+        val ecCw = if (computeRealRs) computeRsParity(dataCw, 26) else IntArray(26)
+
         val allBits = ArrayList<Int>(70 * 8)
         for (cw in dataCw) {
             for (b in 7 downTo 0) allBits.add((cw ushr b) and 1)
         }
-        while (allBits.size < 70 * 8) allBits.add(0)
+        for (cw in ecCw) {
+            for (b in 7 downTo 0) allBits.add((cw ushr b) and 1)
+        }
 
         var pos = 0
         var col = n - 1
@@ -212,5 +287,43 @@ class XAutoTotpAndBridgeTest {
             goingUp = !goingUp
         }
         return matrix
+    }
+
+    private fun computeRsParity(data: IntArray, ecLen: Int): IntArray {
+        val gfExp = IntArray(512)
+        val gfLog = IntArray(256)
+        var x = 1
+        for (i in 0 until 255) {
+            gfExp[i] = x
+            gfExp[i + 255] = x
+            gfLog[x] = i
+            x = x shl 1
+            if ((x and 0x100) != 0) x = x xor 0x11D
+        }
+        fun mul(a: Int, b: Int): Int = if (a == 0 || b == 0) 0 else gfExp[gfLog[a] + gfLog[b]]
+
+        var gen = intArrayOf(1)
+        for (i in 0 until ecLen) {
+            val factor = intArrayOf(1, gfExp[i])
+            val next = IntArray(gen.size + 1)
+            for (a in gen.indices) {
+                for (b in factor.indices) {
+                    next[a + b] = next[a + b] xor mul(gen[a], factor[b])
+                }
+            }
+            gen = next
+        }
+
+        val rem = IntArray(data.size + ecLen)
+        System.arraycopy(data, 0, rem, 0, data.size)
+        for (i in data.indices) {
+            val coef = rem[i]
+            if (coef != 0) {
+                for (j in gen.indices) {
+                    rem[i + j] = rem[i + j] xor mul(gen[j], coef)
+                }
+            }
+        }
+        return rem.copyOfRange(data.size, rem.size)
     }
 }
